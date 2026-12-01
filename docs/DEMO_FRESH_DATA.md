@@ -1,161 +1,283 @@
-# Demo upload manual — data USD, 15 Oktober 2026
+# Panduan demo FCIP — 1 Desember 2026
 
-Panduan lengkap arsitektur, provenance, reproduksi dan hasil kualitas ada di
-**[ML_DATA_ENGINE.md](ML_DATA_ENGINE.md)**. Gunakan aplikasi sebenarnya di
-http://localhost:5173, halaman **Overview**. Angka demo 7 Oktober disimpan
-sebagai arsip di bawah dan bukan keadaan/data/model saat ini.
+Paket ini memperagakan alur **menyiapkan contoh → menguji model → persetujuan →
+memeriksa transaksi baru → meninjau temuan → melihat riwayat**. Seluruh data
+adalah simulasi, dalam IDR. Label dan kunci berasal dari generator, bukan hasil
+investigasi kriminal atau bukti akurasi perbankan.
 
-## Kondisi saat disiapkan
+Petunjuk USD/port lama disimpan di [arsip 15 Oktober](DEMO_FRESH_DATA_20261015.md).
+Gunakan panduan ini untuk paket baru dan UI saat ini.
 
-Aplikasi disiapkan untuk upload manual dengan **800 rekening-proxy observasi
-serta 0 transaksi**. Proxy teknis ini tidak membuktikan identitas nasabah;
-AccountID sumber tidak disamakan dengan hasil entity resolution. Pengguna,
-audit, konfigurasi rule dan riwayat model dipertahankan sesuai rencana reset.
-Periksa Overview sebelum mulai: angka kondisi awal berubah setelah upload.
+## 1. Arti menu “Pengelolaan”
 
-Sumber publik baru berisi **50.000 observasi tanpa label fraud terverifikasi**;
-mata uang **USD** dikonfirmasi Jevon pada 14 Oktober. Simulasi baru dibuat
-terpisah: **1.000.000 transaksi training**, **200.000 validation**, dan
-**200.000 final test setelah model dibekukan**. Fit memakai observasi training
-sumber dan simulasi tanpa target. Label stress sintetis hanya untuk evaluasi,
-bukan jawaban fraud nyata dan tidak masuk file upload.
+“Pengelolaan” adalah **judul kelompok menu**, bukan halaman yang harus diklik.
+Di dalamnya ada:
 
-Model baru `aml_if_v1` dan `fraud_if_v1` **tetap DRAFT** karena precision stress
-sintetis belum memadai; model tersebut belum dipromosikan untuk scoring.
-Alur model supervised lama dihentikan dan kedua versi lama sudah
-RETIRED melalui transisi yang diaudit. Periksa status aktual di **Model signals**.
-DRAFT tidak dijalankan oleh deteksi. Skor anomali bukan probabilitas fraud;
-penjelasan model baru memakai selisih skor penggantian median, bukan TreeSHAP.
+| Menu | Maksud sederhana | Kapan dibuka |
+|---|---|---|
+| Atur deteksi | Menyiapkan contoh berlabel, membandingkan model, menyimpan rancangan dan meminta persetujuan sebelum model digunakan | Saat persiapan atau perubahan model; halaman ini juga menyediakan pemeriksaan file baru dengan susunan kolom sumber |
+| Riwayat aktivitas | Melihat siapa melakukan tindakan apa, kapan, dan alasan yang dicatat | Saat memeriksa jejak unggahan, pengujian, persetujuan dan peninjauan |
 
-Rule P02 tetap ACTIVE dengan threshold **IDR** semula. **USD tidak dikonversi
-ke IDR**, sehingga file USD ini berada di luar cakupan rule P02. `ML_SCORE`
-tetap DRAFT menunggu CF-05; tidak ada aktivasi rule untuk membuat alert model.
+Penggunaan sehari-hari lebih banyak melalui **Beranda**, **Perlu ditinjau**, dan
+**Hasil otomatis**. Kewenangan mengikuti peran: Analis menyiapkan/mengajukan,
+MLRO menyetujui, Data Ops mengunggah data pemantauan, dan Triage meninjau temuan.
+Label “Pengelolaan” tidak berarti semua tindakan dilakukan akun Administrator.
 
-## Akun dan kewenangan
+## 2. File yang disiapkan
 
-Akun yang dipertahankan: `dataops@fcip.internal`, `analyst@fcip.internal`,
-`triage@fcip.internal`, dan `investigator@fcip.internal`. Password demo
-sebelumnya adalah `DevPassword123!`; seed tidak mengganti password akun yang
-sudah ada. Untuk membuat login development yang belum ada tanpa menambahkan
-kembali customer/account dummy lama:
+Folder di komputer Jevon:
+
+```text
+backend/ml_data/demo_s20261201/paket_demo/
+```
+
+Arsip siap dibagikan: `backend/ml_data/demo_s20261201/FCIP_Demo_20261201.zip`.
+File data/ZIP tetap lokal dan tidak dimasukkan ke Git; kode pengemasan, manifest,
+hasil verifikasi dan panduan dicatat di repository.
+
+| File | Isi | Dipakai di mana |
+|---|---|---|
+| `01_data_belajar.csv` | 20.000 transaksi dengan `is_fraud` dan `pattern_code` | Atur deteksi → Siapkan & uji |
+| `02_transaksi_demo.csv` | 20.000 transaksi pada periode berikutnya, **tanpa kolom jawaban** | Atur deteksi → Setujui & gunakan → Periksa transaksi baru |
+| `presenter/02_kunci_skenario.csv` | Kunci simulasi per transaksi, identitas akun, pola dan peran baris | Khusus presenter; bukan file unggahan |
+| `presenter/02_skenario.json` | Rincian skenario dan pasangan contoh wajar yang mirip | Referensi presenter |
+| `pemetaan_belajar.json` | Catatan pemetaan kolom yang diuji | Referensi, bukan transaksi |
+| `LANGKAH_DEMO.md` | Salinan panduan ini | Dibaca presenter |
+
+Data belajar memiliki 2.145 baris berlabel positif simulasi; data pemantauan
+memiliki 2.200 positif dalam **kunci terpisah**. Baris lain meliputi riwayat,
+aktivitas biasa dan contoh negatif yang mirip. Label 0 bukan sertifikat bahwa
+transaksi dunia nyata aman.
+
+Pola sumber adalah ATO (simulasi perubahan perangkat/aktivitas), P04 (transaksi
+beruntun) dan P05 (aktivitas kembali setelah jeda panjang). Ini bukan paket
+pelatihan seluruh pola pencucian uang atau graf multi-hop. Sumber tidak memiliki
+ID lawan transaksi maupun saldo sebelum/sesudah; fakta itu tidak dibuat-buat.
+Periode belajar sekitar Desember 2022–November 2024, pemantauan Desember
+2024–November 2026. Semua waktu sumber menggunakan offset `+07:00`.
+
+## 3. Jalankan aplikasi dan siapkan akun
+
+Dari folder project, buka Docker Desktop lalu jalankan:
+
+```bash
+cd /Users/jevon/Documents/CAPSTONEPROJECT/fcip-financial-crime
+docker compose up -d --build
+```
+
+Buka **http://localhost:5176**. Port ini mengikuti override lokal Jevon; API-nya
+`http://localhost:8001`. Jika checkout lain belum memiliki override lokal,
+gunakan contoh `docker-compose.override.example.yml` sebelum menjalankan Compose.
+
+| Login | Peran pada demo |
+|---|---|
+| `analyst@fcip.internal` | Menyiapkan contoh, menguji, menyimpan dan mengajukan rancangan |
+| `mlro@fcip.internal` | Menyetujui penggunaan model dan penandaan dari skor |
+| `dataops@fcip.internal` | Mengunggah transaksi baru untuk diperiksa |
+| `triage@fcip.internal` | Meninjau temuan, mencatat keputusan dan membuka pemeriksaan lanjutan |
+
+Password bawaan untuk akun development yang **baru dibuat**:
+`DevPassword123!`. Akun lama tetap memakai password sebelumnya. Jika akun
+bawaan belum ada, perintah berikut hanya menambahkan pengguna yang belum ada:
 
 ```bash
 docker compose exec backend python -m app.scripts.seed --users-only
 ```
 
-| Akun | Kewenangan |
-|---|---|
-| Data Ops | Upload CSV dan menjalankan deteksi manual |
-| Analyst | Membaca hasil/sinyal dan menjalankan deteksi |
-| Triage | Memutuskan alert OPEN yang tersedia: false positive atau escalate |
-| Investigator | Membuka case dari alert escalated yang belum memiliki case |
+Jangan reset database untuk mengikuti panduan ini. Persiapan yang dilakukan
+Codex diuji pada database sementara; aplikasi/database utama belum diisi atau
+diaktifkan modelnya oleh pekerjaan ini.
 
-`ROLE_ADMIN` belum tersedia; admin bukan pengganti Triage (FRD §4.1.1).
+## 4. Persiapan oleh Analis
 
-## File yang diunggah sekarang
+Persiapan ini dapat diselesaikan sebelum presentasi agar sesi singkat bisa mulai
+dari pemeriksaan transaksi baru. Semua langkah tetap bisa ditunjukkan saat demo.
 
-Gunakan hanya:
-`backend/ml_data/behavioral_s20261015/test_web/transactions_001.csv`.
+1. Masuk sebagai **analyst@fcip.internal**.
+2. Buka **Pengelolaan → Atur deteksi → Siapkan & uji**.
+3. Pilih `01_data_belajar.csv`, beri nama misalnya “Demo FCIP 1 Desember 2026”,
+   lalu klik **Unggah contoh transaksi**.
+4. Pada pemetaan, periksa pasangan berikut. Saran otomatis seharusnya sudah sesuai:
 
-| File | Expected records | Ukuran byte |
-|---|---:|---:|
-| `transactions_001.csv` | 200000 | 38.293.500 |
+   | Arti di aplikasi | Kolom CSV |
+   |---|---|
+   | ID transaksi | `source_transaction_reference` |
+   | Rekening / ID akun | `source_account_id` |
+   | Tanggal dan waktu | `value_datetime` |
+   | Nominal | `amount_original` |
+   | Mata uang | `currency_original` |
+   | Arah | `direction` |
+   | Kanal | `channel` |
+   | ID perangkat | `source_device_id` |
+   | Kolom jawaban | `is_fraud`: **1 positif, 0 negatif** menurut simulasi |
+   | Kategori evaluasi | `pattern_code` |
 
-Satu file ini berada di bawah batas API **52.428.800 byte (50 MiB)**.
-`upload_manifest.json` pada folder yang sama mencatat jumlah dan SHA-256;
-manifest adalah bahan pemeriksaan, bukan file upload. CSV membawa observasi
-canonical, termasuk lokasi, IP, login, durasi, saldo, demografi yang memang
-tercatat, presisi timestamp dan penanda zona waktu sumber. Nilai yang tidak
-diketahui tetap null. File `ground_truth.csv`, `lineage.csv`, source profile,
-dan laporan evaluasi tidak diunggah.
+5. Klik **Periksa kecocokan kolom**. Harapannya: 20.000 baris dapat digunakan
+   dan 0 dikarantina. Kategori/jawaban tidak menjadi fitur prediksi.
+6. Biarkan kelompok fitur bawaan, lalu centang **Transaksi beruntun** dan
+   **Dana masuk dan keluar**. Biarkan **Hubungan lawan transaksi** tidak dicentang
+   karena sumber ini tidak memiliki ID pihak lawan. Fitur kosong/konstan dapat
+   dikeluarkan otomatis; itu bukan alasan mengisi nilai rekaan.
+7. Biarkan ketiga pendekatan dibandingkan. Atur **Bagian contoh untuk belajar: 70%**
+   sebelum pelatihan pertama, kemudian klik **Pelajari pola & bandingkan hasil**.
+8. Lihat hasil validasi. **Precision** = dari yang ditandai, berapa cocok dengan
+   acuan; **recall** = dari positif acuan, berapa tertangkap. AP membantu
+   membandingkan urutan skor. Pilih rekomendasi dengan AP validasi tertinggi;
+   pada rehearsal terpilih LightGBM. Biarkan batas skor pada pilihan bawaan
+   validasi; jangan menyesuaikannya setelah melihat uji akhir/pemantauan.
+9. Klik **Kunci pilihan & simpan rancangan**. Pilihan sumber dikunci dan uji akhir
+   untuk pilihan itu dibuka. Pembagian nyata pada rehearsal: 14.000 belajar,
+   3.001 validasi dan 2.999 uji akhir; kelompok waktu yang sama tidak dipisah.
+10. Di **Setujui & gunakan**, isi alasan minimal 20 karakter, misalnya:
 
-## Langkah upload manual
+    > Simulasi untuk memperagakan alur; bukan persetujuan penggunaan perbankan.
 
-1. Login sebagai **Data Ops** dan buka **Overview**.
-2. Pilih file `transactions_001.csv` dari folder `test_web` di atas.
-3. Isi Source system `BEHAVIORAL_SIMULATION`, Business date `2026-10-15`,
-   Expected records `200000`, lalu tekan **Upload CSV** satu kali.
-4. Tunggu hasil batch. Catat total read, accepted, quarantine dan status aktual.
-   Pengujian terisolasi file ini menerima 200.000 baris dan 0 quarantine;
-   angka tersebut bukan klaim bahwa file sudah diunggah ke aplikasi live.
-5. Buka daftar transaksi dan audit batch untuk memeriksa isi serta provenance.
-   Upload tidak melakukan training atau mengaktifkan model.
-6. **Jalankan deteksi** tetap merupakan aksi manual terpisah. Selama model
-   baru DRAFT dan model lama RETIRED, tidak ada model ACTIVE untuk scoring.
-   P02 mengabaikan USD; jangan mengharapkan model flags/alert dari file ini.
-7. Buka **Model signals** untuk melihat versi, status DRAFT, threshold dan
-   batas evaluasinya. Kosongnya flags dalam keadaan ini bukan bukti transaksi
-   bebas fraud. Alur triage/case memerlukan alert yang benar-benar tersedia.
+    Klik **Ajukan untuk persetujuan**.
 
-Upload ulang file identik untuk source system dan business date yang sama
-mendapat 409. Pengiriman ulang dengan metadata batch berbeda tetap mengirim
-transaction_ref yang sudah ada ke quarantine; data lama tidak ditimpa.
-Sistem tidak memblokir, menahan atau membalikkan transaksi (NG-01).
+`01_data_belajar.csv` adalah sumber belajar di Lab. Mengunggahnya tidak langsung
+menambahkan 20.000 transaksi ke Beranda; data operasional masuk pada langkah 6.
 
-## Batas kualitas dan interpretasi
+## 5. Persetujuan oleh MLRO
 
-Precision/recall fraud sumber publik tidak dapat diukur karena tidak ada
-label terverifikasi. Angka stress sintetis mengukur asumsi skenario simulator.
-Evaluasi model baru menunjukkan beban flag dan pemisahan stress yang belum
-memadai, termasuk pergeseran antara sumber historis yang jarang/day-only dan
-simulasi yang lebih padat. Karena itu status model tetap DRAFT. Hasil tinggi
-model lama di bawah tidak dipakai untuk menyatakan kualitas engine baru.
-Sinyal selalu merupakan observasi pendukung investigasi, bukan bukti salah
-(FR-406); keputusan manusia dan CF-05 tetap berlaku.
+1. Keluar, lalu masuk sebagai **mlro@fcip.internal**.
+2. Buka **Atur deteksi → Setujui & gunakan**, pilih rancangan demo yang baru diajukan.
+3. Periksa hasil serta batasannya. Isi catatan, misalnya:
 
-## Arsip demo 7 Oktober 2026 — bukan petunjuk setup saat ini
+   > Disetujui hanya untuk latihan demo menggunakan data sintetis.
 
-Dataset Full seed `20261007`, dua bagian upload lama, dan model supervised
-`aml_gbm_v1`/`fraud_gbm_v1` berasal dari generator 1.4.0 lama. Direktori dataset
-serta artefak lokal lama telah dikeluarkan dari alur aktif pada penggantian
-15 Oktober. Instruksi regenerasi, registrasi ACTIVE dan pergantian database
-lama tidak berlaku untuk demo USD ini. Tabel berikut dipertahankan sebagai
-bukti pengujian historis, bukan angka kondisi live atau kualitas model baru.
+4. Pertahankan centang **Masukkan hasil yang mencapai batas skor ke antrean
+   tinjauan, tanpa menunggu aturan pola lain**, lalu klik **Setujui & aktifkan**.
+5. Pastikan status model aktif dan penandaan dari skor dinyalakan.
 
-### Hasil pembanding historis yang diuji pada 7 Oktober
+Tindakan ini memilih model untuk lingkungan demo yang sedang dipakai dan dapat
+menggantikan model aktif sebelumnya pada unit yang sama. Persetujuan demo bukan
+persetujuan penggunaan perbankan. Pengaju dan penyetuju adalah akun berbeda.
 
-Angka berikut berasal dari pengujian endpoint pada **database verifikasi
-terpisah**, bukan isi database demo saat ini. Pada pengujian historis kedua bagian diunggah
-berurutan ke keadaan awal terisolasi sebelum run deteksi pertama; hasilnya:
+## 6. Pemeriksaan transaksi oleh Data Ops
 
-| File | Total | Accepted | Quarantine | Status batch |
-|---|---:|---:|---:|---|
-| `transactions_001.csv` | 313.720 | 306.718 | 7.002 | COMPLETED |
-| `transactions_002.csv` | 108.026 | 105.646 | 2.380 | COMPLETED |
-| **Total** | **421.746** | **412.364** | **9.382** | |
+1. Keluar, masuk sebagai **dataops@fcip.internal**.
+2. Buka **Atur deteksi → Setujui & gunakan** dan pilih dataset/rancangan demo
+   tadi, bukan dataset lain yang memakai pemetaan berbeda.
+3. Di **Periksa transaksi baru**, pastikan model yang dipakai adalah model demo,
+   penandaan skor dinyalakan, dan susunan kolom mengikuti contoh yang dipilih.
+4. Pilih **`02_transaksi_demo.csv`**, klik **Unggah & periksa transaksi**.
+5. Tunggu ringkasan selesai. Pada lingkungan kosong rehearsal: **20.000 diterima,
+   0 karantina**, 194 temuan aturan dan 267 temuan model. Model menandai 3.255
+   transaksi. Angka di aplikasi yang sudah berisi data/model lain dapat berbeda.
+6. Buka **Beranda** untuk melihat transaksi yang tersimpan, **Hasil otomatis**
+   untuk hasil model yang disimpan, dan **Perlu ditinjau** untuk antrean temuan.
 
-Setelah semua bagian masuk, run pertama menghasilkan **58 alert P02**,
-**1.933 unit entity-week AML** di atas threshold dari 147.931 unit dinilai,
-dan **4.346 transaksi Fraud** di atas threshold dari 412.364 transaksi
-dinilai. Tidak ada alert model karena `ML_SCORE` DRAFT.
+Jangan mengunggah folder `presenter` atau kunci sebagai transaksi. Unggah CSV asli;
+tidak perlu membuka/menyimpan ulang melalui Excel. File transaksi baru tidak
+memerlukan kolom jawaban.
 
-Data transaksi dan atribut master yang dibangun aplikasi sama persis dengan
-loader offline. Uji role juga lulus: Data Ops ditolak ketika meminta disposisi
-(403); Triage dapat false positive dan escalate dengan alasan yang memenuhi
-syarat. Hasil ini memverifikasi alur teknis, bukan recall terhadap label atau
-performa pada data nyata.
+**Jumlah flag berbeda dari jumlah temuan:** beberapa transaksi satu rekening
+pada hari yang sama dapat digabung menjadi satu temuan model. Hasil otomatis
+menampilkan hasil yang disimpan; jumlah barisnya bukan jumlah seluruh transaksi
+yang sempat dinilai model.
 
-Evaluasi kualitas terpisah terhadap label offline pada seed baru juga selesai:
-recall skenario AML **517/517 (100%)**, Fraud **153/155 (98,71%)**, tanpa
-training ulang atau mengubah threshold. Masih ada kesalahan pada look-alike
-dan dua skenario P05. Angka ini berbeda dari recall per transaksi/unit dan
-tidak membuktikan performa data nyata. Lihat
-[laporan evaluasi fresh](ml/evaluation_manual_s20261007.md) untuk metrik,
-provenance, dan keterbatasan. Labels tidak dipakai oleh website/inference.
+## 7. Peninjauan oleh Triage dan riwayat
 
-### Catatan sesi UI, 7 Oktober
+1. Keluar, masuk sebagai **triage@fcip.internal**.
+2. Buka **Perlu ditinjau**, pilih **Menunggu tinjauan**, buka satu **Tinjau temuan**.
+   Temuan otomatis memakai pola internal `ML_SCORE`; tampilannya menerangkan
+   indikator yang tersimpan dan batas skor.
+3. Bacakan **Mengapa ditandai?**, lihat transaksi pendukung dan bagian yang masih
+   belum diketahui. Skor bukan persentase kemungkinan kejahatan.
+4. Pilih **Periksa lebih lanjut**, isi dasar keputusan minimal 20 karakter,
+   misalnya:
 
-Pada pemeriksaan sesi UI, Jevon sudah mengunggah bagian pertama sebagai
-`BAT-000001` (306.718 diterima / 7.002 quarantine) dan menjalankan deteksi
-parsial (37 alert). Run parsial tidak dapat dianggap hasil akhir Full:
-skor yang sudah tersimpan tidak diganti ketika bagian kedua ditambahkan.
-Database dan hasil manual tersebut dipertahankan selama makeover.
+   > Aktivitas simulasi perlu diperiksa lebih lanjut; transaksi belum membuktikan adanya pelanggaran.
 
-Pada 15:15:37 WIB, intersepsi tes UI gagal dan CSV dummy
-`qa-transactions.csv` masuk sebagai **BAT-000002**: **0 transaksi diterima,
-3 baris quarantine**. Pada saat itu batch serta auditnya dipertahankan; jumlah quarantine
-demo bertambah 3 dari artefak tes ini. Audit historis dipertahankan ketika
-reset operasional kemudian dilakukan. Correlation ID:
-`ce24ef64-401d-4dc7-8c47-33ae81a4a601`. Seluruh tes operasi setelah kejadian
-ini dijalankan pada frontend, backend dan database QA terpisah. Catatan ini
-menjelaskan selisih artefak QA ketika membandingkan dengan angka dataset.
+5. Klik **Simpan hasil tinjauan**, lalu **Buat pemeriksaan lanjutan** untuk
+   memperagakan pembuatan case. Pilihan **Tidak perlu dilanjutkan** dipakai bila
+   ada alasan yang mendukung penutupan tinjauan; jangan menutup hanya karena
+   ingin membuat angka demo tampak bagus.
+6. Buka **Pengelolaan → Riwayat aktivitas**, tunjukkan pelaku, waktu, dan alasan
+   tindakan. Satu model/run, unggahan dan temuan dapat memiliki rantai korelasi
+   berbeda; jangan menjanjikan satu ID yang menyambungkan seluruh proses.
+
+Kalimat presenter yang disarankan:
+
+> Sistem membantu memprioritaskan aktivitas yang perlu diperiksa. Temuan belum
+> membuktikan fraud. Petugas memeriksa konteks, mencatat alasan, lalu menentukan
+> tindak lanjut.
+
+## 8. Hasil yang sudah diukur dan batasnya
+
+Rehearsal memakai FastAPI asli, migrasi/schema asli dan database PostgreSQL
+sementara yang kosong, bukan respons tiruan. Ke-18 pemeriksaan API lolos,
+termasuk pembatasan peran, persetujuan, monitoring, detail alasan, eskalasi,
+pembuatan case, audit dan penolakan unggahan ganda. Tidak ada data/model aktif
+aplikasi utama yang diubah. Ini verifikasi API; browser manual pengguna belum
+menjadi UAT baru. Waktu yang terukur di mesin rehearsal sekitar 2,6 detik untuk
+pelatihan dan 5,8 detik untuk monitoring; bukan janji waktu pada perangkat lain.
+
+| Acuan monitoring sintetis | Hasil |
+|---|---:|
+| Positif acuan ditemukan | 2.170 |
+| Negatif acuan ikut ditandai (false positive) | 1.085 |
+| Positif acuan terlewat | 30 |
+| Negatif acuan tidak ditandai | 16.715 |
+| Precision / recall | 66,67% / 98,64% |
+
+Model masih salah menandai sebagian negatif acuan. Sumber sengaja memiliki
+contoh wajar yang mirip, termasuk pasangan dengan observasi yang sama; niat
+tersembunyi tidak bisa dipastikan dari fitur itu saja. Angka ini bukan klaim
+perbaikan atas studi 615 baris, benchmark lain, atau transaksi nyata. Kalender
+skenario/label generator telah diketahui; uji akhir demo bukan bukti final
+independen baru. Tidak ada seed, label atau threshold yang disetel untuk
+mempercantik hasil rehearsal.
+
+[Manifest dan pemeriksaan](demo_20261201_checks.json) mencatat provenance dan
+lingkungan. Semua angka temuan di atas berasal dari database sementara; pada
+database yang sudah berisi data, nilai awal, deduplikasi dan model lain perlu
+diperhatikan.
+
+## 9. Mengulang latihan atau mengatasi kendala
+
+- **Belum muncul temuan model:** periksa model aktif, dataset yang dipilih dan
+  penandaan dari skor. Rancangan yang masih draft belum dipakai untuk scoring.
+- **Tombol tidak bisa dipakai:** periksa akun/peran dan panjang catatan; minimal
+  20 karakter untuk tindakan yang memerlukan alasan.
+- **Pemetaan/bagian belajar terkunci:** data sumber itu sudah pernah dilatih atau
+  uji akhirnya sudah dibuka. Pakai hasil yang sudah disimpan, bukan mengubah
+  file/ID agar tampak sebagai uji baru.
+- **File sudah diunggah:** sistem menahan unggahan berulang. Gunakan hasil batch
+  sebelumnya untuk meninjau; mengganti nama file tidak menjadikannya data baru.
+- **Mengulang presentasi:** hasil/rancangan/temuan sebelumnya tetap bisa
+  diperlihatkan. Gunakan filter **Semua temuan** bila sudah pernah memberi
+  keputusan. Jangan hapus data atau menonaktifkan pengaman demi mengulang angka.
+- **Baris di Beranda belum bertambah setelah upload belajar:** upload 01 berada
+  di Lab; data transaksi berasal dari upload 02 pada langkah monitoring.
+
+## 10. Reproduksi paket di checkout yang belum memiliki file
+
+Generator yang dipakai sudah tersedia dan tidak diubah. Jangan jalankan pada
+folder output yang sudah ada; perintah menolak menimpa sumber sebelumnya.
+
+```bash
+docker compose exec backend python -m app.scripts.generate_lab_dataset \
+  --rows 20000 --seed 2026120101 --start-date 2022-12-01 \
+  --out ml_data/demo_s20261201/source_training
+
+docker compose exec backend python -m app.scripts.generate_lab_dataset \
+  --rows 20000 --seed 2026120102 --start-date 2024-12-01 \
+  --out ml_data/demo_s20261201/source_monitoring
+
+docker compose exec backend python -m app.scripts.package_demo_dataset \
+  --training-source ml_data/demo_s20261201/source_training \
+  --monitoring-source ml_data/demo_s20261201/source_monitoring \
+  --out ml_data/demo_s20261201/paket_demo
+```
+
+20.000 adalah ukuran demo yang dipilih pada batas minimum generator yang sudah
+ada, bukan syarat jumlah transaksi bank. Seed, periode dan folder adalah pilihan
+reproduksi demo. Paket tidak mengganti data/studi client yang sudah disimpan.
+Generator enterprise 1.4.0 dan shared Tiny/Small tidak diubah.
+
+**Keputusan yang diambil:** gunakan sumber terpisah untuk belajar/pemantauan,
+kunci presenter terpisah, pembagian 70/15/15 dan threshold bawaan validasi;
+persetujuan/aktivasi hanya diuji pada DB sementara. **Ringkasan capstone:** Paket
+sintetis beserta langkah per peran siap untuk memperagakan alur FCIP secara
+jujur, termasuk salah flag dan kebutuhan peninjauan manusia.

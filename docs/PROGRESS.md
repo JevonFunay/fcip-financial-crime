@@ -5,6 +5,35 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 1 December — demo dataset and instructions
+
+Jevon requests demo data, steps and an explanation of Pengelolaan. Two 20,000-row
+synthetic sources use the existing unchanged Lab generator with separate seeds,
+accounts/IDs and chronological periods. New packaging preserves training bytes
+and removes answers from monitoring; the presenter key joins one-to-one. Source
+hashes, schema, mapping, chronology and no-overwrite checks protect the bundle.
+CSV/ZIP remain local/ignored; reproduction commands are documented.
+
+**Verification:** 19 focused checks pass (4 new packaging safeguards, 15 existing
+generator checks). Real API rehearsal passes 18 checks on a private PostgreSQL DB:
+70% TRAIN, defaults+urutan/arus, native validation AP selects LightGBM/default
+threshold. 20,000 monitoring rows accepted, 0 quarantine; 194 rule/267 model alerts,
+3255 flagged transactions. Synthetic reference TP 2170/FP 1085/FN 30/TN 16715 gives
+P 66.67%/R 98.64%; false positives/misses remain explicit. Training/monitoring times
+2.6 s/5.8 s are local measurements, not latency promises. Only the chosen final is
+revealed; no tuning or new independent-final/bank-quality claim.
+
+The [current guide](DEMO_FRESH_DATA.md) covers four roles, exact current buttons,
+menu meanings and repetition/duplicate safeguards. The older guide is preserved
+as a dated archive. [Checks](demo_20261201_checks.json) retain provenance and
+archive hashes. No main DB reset/upload/model change, generator/shared-source
+edit, frontend change, full-suite rerun or browser UAT.
+
+**Decisions I took myself:** AS-30 separate learning/monitoring draws, separate
+key, native validation selection and isolated rehearsal. **Ringkasan capstone:**
+Paket data dan langkah demo tersedia; alur aplikasi berhasil diuji, termasuk
+peninjauan manusia, tanpa menyembunyikan salah flag pada data simulasi.
+
 ## 1 December — V-TEKI palette and fonts, existing UI retained
 
 Jevon supplies a screenshot and explicitly limits changes to colour and fonts.

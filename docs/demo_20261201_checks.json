@@ -1,0 +1,482 @@
+{
+  "stage": "Synthetic demo bundle, instructions and actual API rehearsal",
+  "verified_at_local": "2026-12-01T15:08:52.768735+07:00",
+  "base_head": "d628c263f107e2c404f33093de24742ad1d25bd2",
+  "bundle_manifest": {
+    "file_inventory_scope": "Dataset files at packaging time; later presentation guides are documented separately.",
+    "files": {
+      "01_data_belajar.csv": {
+        "bytes": 2469443,
+        "sha256": "bc4122430d3f86f80342a6a0dfbb58c2924b6ecfebd10397854434fcba39916d"
+      },
+      "02_transaksi_demo.csv": {
+        "bytes": 2402234,
+        "sha256": "2649fecc2cee67f253faf561d2b7a7c582bde6cf3fb0f93d6612cf9f29f97cbb"
+      },
+      "BACA_DULU.txt": {
+        "bytes": 696,
+        "sha256": "b380b428a5ab0712a4e74fcadcd416e723c2c72f148b0ff41153281c816c1fdd"
+      },
+      "pemetaan_belajar.json": {
+        "bytes": 730,
+        "sha256": "5918a1423e567caf785674dcd458422e21889e33ca262e896a9655edea91e02a"
+      },
+      "presenter/02_kunci_skenario.csv": {
+        "bytes": 2109245,
+        "sha256": "f912dc926f436bbcf75b9c12dc5e8de2dca1f9b1b827910c3fbe2c9d77393879"
+      },
+      "presenter/02_skenario.json": {
+        "bytes": 98800,
+        "sha256": "9f4d451ba9b9bf318ca1c9674d938d832e1cbdf8ab202ded7bd9d515b443b8cc"
+      }
+    },
+    "labels_changed": false,
+    "limits": [
+      "Labels describe synthetic scenario intent, not adjudicated crime or production prevalence.",
+      "Legitimate lookalikes include exact observable counterfactuals; no model can recover unobserved intent perfectly from these fields.",
+      "Nonexact lookalikes share each event's initial observable rows until intensity diverges. A latent intervention label does not make its first transaction instantly distinguishable.",
+      "P05 low tickets qualify its whole-episode count branch, not the 25M amount branch; labels are not per-row rule outputs.",
+      "Fixed repeated calendar cohorts guarantee study coverage but are not observed bank activity or independent real customers.",
+      "Generated precise +07:00 timestamps and all other values are simulated; no missing source facts are reconstructed.",
+      "No AML laundering target is supplied; this is a separate transaction-level Fraud coverage study."
+    ],
+    "mapping": {
+      "category_column": "pattern_code",
+      "date_format": "iso",
+      "default_currency": "XXX",
+      "fields": {
+        "account_number": "source_account_id",
+        "amount": "amount_original",
+        "channel": "channel",
+        "counterparty_country": "counterparty_country",
+        "currency": "currency_original",
+        "device_ref": "source_device_id",
+        "direction": "direction",
+        "ip_address": "ip_address",
+        "merchant_ref": "source_merchant_id",
+        "source_status": "status_from_source",
+        "transaction_date": "value_datetime",
+        "transaction_ref": "source_transaction_reference",
+        "transaction_type": "transaction_type"
+      },
+      "label_column": "is_fraud",
+      "negative_values": [
+        "0"
+      ],
+      "positive_values": [
+        "1"
+      ]
+    },
+    "model_fitted": false,
+    "monitoring": {
+      "answer_columns_removed": [
+        "is_fraud",
+        "pattern_code"
+      ],
+      "date_from": "2024-12-04T09:41:29+07:00",
+      "date_to": "2026-11-20T23:47:54+07:00",
+      "manifest_sha256": "a3fa47fe1395556fc6e09bbb3484e77b63ee59861c983236c4020f26288385c6",
+      "positives_in_separate_key": 2200,
+      "rows": 20000,
+      "seed": 2026120102,
+      "source_sha256": "9dc402bdbd4f70f1c96acbbd06c23c99878f18af5ca9919ee769caa762b581c7"
+    },
+    "purpose": "Workflow demonstration only",
+    "recommended_train_share": 0.7,
+    "source_generator_changed": false,
+    "synthetic": true,
+    "training": {
+      "date_from": "2022-12-16T08:40:27+07:00",
+      "date_to": "2024-11-19T23:17:06+07:00",
+      "manifest_sha256": "06b04950421b62784d3bb5de482fa71a6e17518ff619aa3c19bc70195fbc35f6",
+      "positives": 2145,
+      "rows": 20000,
+      "seed": 2026120101,
+      "source_sha256": "bc4122430d3f86f80342a6a0dfbb58c2924b6ecfebd10397854434fcba39916d"
+    },
+    "version": "fcip_demo_bundle_v1"
+  },
+  "artifact": {
+    "path": "backend/ml_data/demo_s20261201/FCIP_Demo_20261201.zip",
+    "bytes": 1241154,
+    "sha256": "5805f82b087446ed1e475c3ef857b33a9987b0c095bd3e8b51819a4f92d41217",
+    "zip_crc_verified": true,
+    "all_extracted_members_equal_original_files": true,
+    "members": {
+      "01_data_belajar.csv": {
+        "sha256": "bc4122430d3f86f80342a6a0dfbb58c2924b6ecfebd10397854434fcba39916d",
+        "bytes": 2469443
+      },
+      "02_transaksi_demo.csv": {
+        "sha256": "2649fecc2cee67f253faf561d2b7a7c582bde6cf3fb0f93d6612cf9f29f97cbb",
+        "bytes": 2402234
+      },
+      "BACA_DULU.txt": {
+        "sha256": "b380b428a5ab0712a4e74fcadcd416e723c2c72f148b0ff41153281c816c1fdd",
+        "bytes": 696
+      },
+      "LANGKAH_DEMO.md": {
+        "sha256": "01b82375b2b35e855a6207f6862a5533c44d6c665811d81780b30cbfc917cabf",
+        "bytes": 14689
+      },
+      "manifest.json": {
+        "sha256": "06fef90e95633840dc3fe62e7995145a67bb931705764d096189f1b296ccfc23",
+        "bytes": 3753
+      },
+      "pemetaan_belajar.json": {
+        "sha256": "5918a1423e567caf785674dcd458422e21889e33ca262e896a9655edea91e02a",
+        "bytes": 730
+      },
+      "presenter/02_kunci_skenario.csv": {
+        "sha256": "f912dc926f436bbcf75b9c12dc5e8de2dca1f9b1b827910c3fbe2c9d77393879",
+        "bytes": 2109245
+      },
+      "presenter/02_skenario.json": {
+        "sha256": "9f4d451ba9b9bf318ca1c9674d938d832e1cbdf8ab202ded7bd9d515b443b8cc",
+        "bytes": 98800
+      }
+    },
+    "guide_inventory_note": "LANGKAH_DEMO.md and manifest.json are added to this archive inventory; the bundle manifest covers data files at packaging time."
+  },
+  "invariants": {
+    "source_generator_unchanged": true,
+    "protected_paths_diff_empty": [
+      "backend/app/scripts/generate_lab_dataset.py",
+      "backend/app/scripts/generate_raw_dataset.py",
+      "backend/sample_data/Tiny",
+      "backend/sample_data/Small"
+    ],
+    "training_byte_identical_to_source": true,
+    "monitoring_observations_identical_to_source": true,
+    "monitoring_answer_columns_absent": true,
+    "presenter_key_matches_original_labels": true,
+    "bundle_data_manifest_hashes_verified": true,
+    "no_source_labels_changed": true
+  },
+  "reproduction_commands_from_backend": [
+    "python -m app.scripts.generate_lab_dataset --rows 20000 --seed 2026120101 --start-date 2022-12-01 --out ml_data/demo_s20261201/source_training",
+    "python -m app.scripts.generate_lab_dataset --rows 20000 --seed 2026120102 --start-date 2024-12-01 --out ml_data/demo_s20261201/source_monitoring",
+    "python -m app.scripts.package_demo_dataset --training-source ml_data/demo_s20261201/source_training --monitoring-source ml_data/demo_s20261201/source_monitoring --out ml_data/demo_s20261201/paket_demo"
+  ],
+  "packager_sha256": "c9527f318541f92c1cb49d885cc0d7d9aa860ac9f101221365cc6de3cf3a0f19",
+  "actual_api_rehearsal": {
+    "protocol": {
+      "started_at_utc": "2026-12-01T04:34:12.785110+00:00",
+      "purpose": "Synthetic workflow rehearsal only; all DB changes on a verified private socket-only cluster.",
+      "training_sha256": "bc4122430d3f86f80342a6a0dfbb58c2924b6ecfebd10397854434fcba39916d",
+      "monitoring_sha256": "2649fecc2cee67f253faf561d2b7a7c582bde6cf3fb0f93d6612cf9f29f97cbb",
+      "config": {
+        "feature_groups": [
+          "nominal",
+          "riwayat",
+          "penyimpangan",
+          "kecepatan",
+          "waktu",
+          "kanal",
+          "kebaruan",
+          "sesi",
+          "urutan",
+          "arus"
+        ],
+        "models": [
+          "logistic_regression",
+          "lightgbm",
+          "isolation_forest"
+        ],
+        "train_share": 0.7
+      },
+      "selection": "Native highest validation AP, native default validation max-F1 threshold; no final or monitoring tuning.",
+      "live_database_accessed": false,
+      "independent_final_claimed": false
+    },
+    "completed_at_utc": "2026-12-01T04:34:24.532164+00:00",
+    "checks": [
+      {
+        "method": "POST",
+        "path": "/auth/login",
+        "role": null,
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/auth/login",
+        "role": null,
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/auth/login",
+        "role": null,
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/auth/login",
+        "role": null,
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/lab/datasets",
+        "role": "analyst",
+        "status": 201
+      },
+      {
+        "method": "POST",
+        "path": "/lab/datasets/10671281-361c-4873-b2f1-e10344ee590d/mapping",
+        "role": "analyst",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/lab/datasets/10671281-361c-4873-b2f1-e10344ee590d/runs",
+        "role": "analyst",
+        "status": 201
+      },
+      {
+        "method": "POST",
+        "path": "/lab/runs/97bdea26-a5aa-42e4-bd5f-635ceda4007f/save",
+        "role": "analyst",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/lab/models/43f02495-1ed6-412f-be3a-b9fd06aff10c/approve",
+        "role": "analyst",
+        "status": 403
+      },
+      {
+        "method": "POST",
+        "path": "/lab/models/43f02495-1ed6-412f-be3a-b9fd06aff10c/submit",
+        "role": "analyst",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/lab/models/43f02495-1ed6-412f-be3a-b9fd06aff10c/approve",
+        "role": "mlro",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/lab/datasets/10671281-361c-4873-b2f1-e10344ee590d/monitor",
+        "role": "dataops",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/alerts/00339de8-262b-4988-937b-9ec653bea815",
+        "role": "triage",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/alerts/00339de8-262b-4988-937b-9ec653bea815/disposition",
+        "role": "triage",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/cases",
+        "role": "triage",
+        "status": 201
+      },
+      {
+        "method": "GET",
+        "path": "/audit?limit=200",
+        "role": "triage",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/overview",
+        "role": "dataops",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/lab/datasets/10671281-361c-4873-b2f1-e10344ee590d/monitor",
+        "role": "dataops",
+        "status": 409
+      }
+    ],
+    "selected_model": "lightgbm",
+    "native_default_threshold": 0.18521636410929315,
+    "training_seconds": 2.621,
+    "validation": {
+      "f1": 0.7777777777777777,
+      "fn": 3,
+      "fp": 149,
+      "tn": 2583,
+      "tp": 266,
+      "recall": 0.9888475836431226,
+      "flagged": 415,
+      "precision": 0.6409638554216868,
+      "threshold": 0.18521636410929315,
+      "flagged_per_10k": 1382.8723758747085
+    },
+    "selected_test": {
+      "f1": 0.8052884615384616,
+      "fn": 5,
+      "fp": 157,
+      "tn": 2502,
+      "tp": 335,
+      "rows": 2999,
+      "recall": 0.9852941176470589,
+      "flagged": 492,
+      "roc_auc": 0.976108333517687,
+      "positives": 340,
+      "precision": 0.6808943089430894,
+      "threshold": 0.18521636410929315,
+      "flagged_per_10k": 1640.54684894965,
+      "average_precision": 0.7314504981016051
+    },
+    "monitoring": {
+      "file_name": "02_transaksi_demo.csv",
+      "file_format": "csv",
+      "mapping_report": {
+        "total_rows": 20000,
+        "accepted": 20000,
+        "quarantined": 0,
+        "quarantine_reasons": [],
+        "currencies": {
+          "IDR": 20000
+        },
+        "accounts": 692,
+        "notes": []
+      },
+      "batch_ref": "BAT-000001",
+      "batch_status": "COMPLETED",
+      "total_rows": 20000,
+      "accepted": 20000,
+      "quarantined": 0,
+      "quarantine_preview": [],
+      "account_proxies_created": 692,
+      "rule_alerts_created": 194,
+      "models": [
+        {
+          "model_version": "lab_lightgbm_97bdea26_t7",
+          "unit": "FRAUD",
+          "threshold": 0.18521636410929315,
+          "units_scored": 20000,
+          "units_flagged": 3255,
+          "scores_stored": 3255,
+          "observations_skipped_currency": 0
+        }
+      ],
+      "model_alerts_created": 267,
+      "model_alerts_active": true,
+      "seconds": 5.8,
+      "signal_notice": "Sinyal ini merupakan observasi yang mendukung investigasi dan bukan bukti adanya perbuatan salah. This signal is an observation that supports an investigation; it is not evidence of wrongdoing.",
+      "synthetic_notice": "Synthetic scenarios and/or public-source observations are used for demonstration; model scores are not proof of fraud or production detection performance (TRD §10.6, FRD L-01)."
+    },
+    "monitoring_wall_seconds": 5.797,
+    "monitoring_reference_comparison": {
+      "tp": 2170,
+      "fp": 1085,
+      "fn": 30,
+      "tn": 16715,
+      "precision": 0.6666666666666666,
+      "recall": 0.9863636363636363
+    },
+    "source_split": {
+      "test": {
+        "rows": 2999,
+        "date_to": "2024-11-19T16:17:06+00:00",
+        "date_from": "2024-08-21T19:03:00+00:00",
+        "availability_to": "2024-11-19T16:17:06+00:00",
+        "availability_from": "2024-08-21T19:03:00+00:00"
+      },
+      "train": {
+        "rows": 14000,
+        "date_to": "2024-05-27T17:16:52+00:00",
+        "date_from": "2022-12-16T01:40:27+00:00",
+        "positives": 1536,
+        "availability_to": "2024-05-27T17:16:52+00:00",
+        "availability_from": "2022-12-16T01:40:27+00:00"
+      },
+      "validation": {
+        "rows": 3001,
+        "date_to": "2024-08-21T19:01:30+00:00",
+        "date_from": "2024-05-27T19:07:58+00:00",
+        "positives": 269,
+        "availability_to": "2024-08-21T19:01:30+00:00",
+        "availability_from": "2024-05-27T19:07:58+00:00"
+      }
+    },
+    "sample_flagged_transaction_refs": [
+      {
+        "id": "8cff9fc2-b533-45e7-b253-5c6f26d02976",
+        "transaction_ref": "T23a600037e5",
+        "account_number": "A23a6ff87bcc1",
+        "transaction_date": "2025-09-24T20:16:43+07:00",
+        "timestamp_precision": "second",
+        "source_timezone_known": true,
+        "amount": "8335.19",
+        "currency": "IDR",
+        "direction": "CREDIT",
+        "channel": "TRANSFER",
+        "counterparty_ref": null,
+        "description": null
+      }
+    ],
+    "case_created": true,
+    "audit_events": 495,
+    "duplicate_upload_rejected": true,
+    "source_files_unchanged": true,
+    "activation_scope": "Private rehearsal database only, not the live app.",
+    "limitations": [
+      "Synthetic generator labels are not adjudicated financial crime.",
+      "Generator audits disclose scenario coverage; this is not a new independent blind final.",
+      "Source has no counterparty IDs; the tujuan group is intentionally unselected.",
+      "Counts measured on an empty private DB; live accumulated data or numerical runtimes may differ."
+    ]
+  },
+  "verification": {
+    "focused_tests": {
+      "command": "DATABASE_URL=<private socket database URL> PGHOST=<private socket directory> PGPORT=55441 .venv/bin/python -m pytest tests/test_demo_bundle.py tests/test_generate_lab_dataset.py -q",
+      "passed": 19,
+      "new_packaging_checks": 4,
+      "existing_generator_checks": 15,
+      "pytest_summary_warnings": 1,
+      "seconds": 4.51,
+      "test_log_sha256": "15c29cd35a64b31d1f4dd176719cdba3fb7117b207c9774c21ee9ae5c5b548d3",
+      "warnings": "Existing pytest-asyncio fixture configuration and Starlette/anyio deprecation warnings; no failure on the final run."
+    },
+    "api_checks_passed": 18,
+    "api_log_sha256": "9f4bf72ade795db7bd732b20d6e66c4ff7046371c06a36204ef5812347dfb98c",
+    "isolated_environment": {
+      "postgres_version": "16.15",
+      "database": "fcip_demo_rehearsal",
+      "test_database": "fcip_demo_rehearsal_test",
+      "socket_only": true,
+      "tcp_listener": false,
+      "data_directory_identity_asserted": true,
+      "migrations_head": "0014",
+      "cluster_stopped_after_checks": true,
+      "stop_verified_output": "pg_ctl: no server running"
+    },
+    "setup_notes": [
+      "Initial harness path comparison rejected the /var versus /private/var symlink before creating the rehearsal database; resolved paths were compared before successful execution.",
+      "Following a turn interruption the private cluster was stopped, causing test setup errors; it was restarted and all 19 focused checks passed. It was stopped after verification."
+    ],
+    "live_database_accessed": false,
+    "live_model_changed": false,
+    "frontend_changed": false,
+    "full_backend_suite_rerun": false,
+    "browser_uat_performed": false
+  },
+  "limitations": [
+    "Labels describe synthetic scenario intent, not adjudicated crime or production prevalence.",
+    "Legitimate lookalikes include exact observable counterfactuals; no model can recover unobserved intent perfectly from these fields.",
+    "Nonexact lookalikes share each event's initial observable rows until intensity diverges. A latent intervention label does not make its first transaction instantly distinguishable.",
+    "P05 low tickets qualify its whole-episode count branch, not the 25M amount branch; labels are not per-row rule outputs.",
+    "Fixed repeated calendar cohorts guarantee study coverage but are not observed bank activity or independent real customers.",
+    "Generated precise +07:00 timestamps and all other values are simulated; no missing source facts are reconstructed.",
+    "No AML laundering target is supplied; this is a separate transaction-level Fraud coverage study.",
+    "This is a functional demo, not an independent blinded evaluation or certification for bank use.",
+    "No seed, source label or validation threshold was changed after seeing rehearsal results.",
+    "Private empty-database counts and runtime are measurements, not guarantees on another populated environment.",
+    "CSV and ZIP are local ignored artifacts; tracked source, manifests and instructions allow regeneration."
+  ]
+}

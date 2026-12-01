@@ -7,7 +7,7 @@ is actually built, what is deliberately not built, and what is still undecided.
 Last updated: **1 December 2026** · latest scope estimate in
 [PROGRESS.md](PROGRESS.md) is roughly 20% (3 November; not recounted by this audit).
 
-**Current handoff:** §18–27, [the Lab guide](LAB_THIN_SLICE.md) and
+**Current handoff:** §18–28, [the Lab guide](LAB_THIN_SLICE.md) and
 [PROGRESS.md](PROGRESS.md) describe the current application after the team's
 27 October/3 November work: nine roles, model approval and monitoring, and
 P01–P10 app rules. CF-05(b) is recorded as answered; an MLRO controls model
@@ -64,6 +64,15 @@ navy/neutral palette and self-hosted Bodoni Moda/Inter families verified from
 V-TEKI's public stylesheet. Layout, copy, controls, frontend application logic
 and ML/data/backend remain unchanged. [Checks](ui_brand_20261201_checks.json)
 record CSS scope, contrast, font loading and isolated browser QA.
+
+**1 December demo dataset and instructions:** Jevon explicitly asks for new
+demo data, steps and an explanation of the Pengelolaan menu. §28 and AS-30
+record two separate 20,000-row synthetic draws made with the existing unchanged
+Lab generator. A packager preserves training bytes and separates monitoring
+observations from the presenter key. [Current demo guide](DEMO_FRESH_DATA.md)
+replaces the historical USD instructions, retained in a dated archive. Real API
+rehearsal passes on a private DB only; no live model/data is changed. Monitoring
+reference precision 66.67%/recall 98.64% is a synthetic demo result, not bank quality.
 
 The [4 November Lab repair](ml/lab_repair_20261104.md) passes 913 distinct backend
 checks and the frontend build. It fixes evaluation/mapping leakage, adds a
@@ -1017,6 +1026,25 @@ Heading weight follows the reference; all font sizes/line heights and non-colour
 non-font declarations remain. Existing JSX/behaviour/spacing/grid/radii/responsive
 rules are untouched. No new dependency, backend, data, ML, generator, activation
 or security change. Local font assets replace runtime third-party font loading.
+
+**AS-30 — authorised demo-only dataset and packaging (1 Dec):** Jevon explicitly
+requests a dataset for the upcoming demonstration plus instructions and menu
+explanation. This authorises new isolated synthetic demo outputs, not changing
+the existing client/research sources. Invoke the unchanged coverage generator
+twice at its 20,000-row minimum, seeds 2026120101/2026120102, start dates 2022-12-01/
+2024-12-01. These are reversible demo/reproduction choices, not FRD counts or
+bank prevalence. Preserve its ATO/P04/P05 simulated targets; no new fraud rubric,
+channel threshold, generator edit or Tiny/Small change. The new packager is a
+read-only conversion of those sources: byte-identical labelled learning data,
+label-free later monitoring data, separate one-to-one presenter key, checksums,
+and refusal to overwrite or treat the same draw as new monitoring. Follow the
+earlier 70/15/15 guidance; use defaults plus urutan/arus, leaving tujuan unselected
+because this source lacks counterparty IDs. Native validation AP/default F1
+chooses the model/threshold before selected final disclosure and monitoring.
+Rehearse approval/activation only in a private temporary DB, not the live app;
+report wrong flags and missed positives honestly. New files demonstrate workflow
+and do not replace the 615-row study or establish independent bank performance.
+Keep raw CSV/ZIP under ignored ml_data; commit tooling, checks and instructions.
 
 ### TRD §1.5 — conflicts still open
 
@@ -2627,3 +2655,55 @@ certification is claimed for this appearance-only stage.
 licensed fonts, accessible derived neutral shades and colour-only component
 token substitutions. **Capstone:** Warna dan font mengikuti referensi V-TEKI;
 susunan UI, alur kerja dan hasil ML tetap sama.
+
+---
+
+## 28. Demo bundle, actual API rehearsal and menu explanation — 1 December 2026
+
+Jevon requests demo data, operating steps and the meaning of Pengelolaan.
+The current [demo guide](DEMO_FRESH_DATA.md) provides plain Indonesian steps
+for Analyst → MLRO → Data Ops → Triage, exact UI labels and recovery paths.
+Pengelolaan is the sidebar group containing Atur deteksi and Riwayat aktivitas;
+it is not a clickable page or an Administrator-only permission. The dated
+[October guide](DEMO_FRESH_DATA_20261015.md) remains an archive.
+
+AS-30 records new demo generation through the existing unmodified coverage
+generator. Learning/monitoring are 20,000 rows each, disjoint accounts/IDs, with
+monitoring later than learning. The file for learning retains its 2145 simulated
+positives and original bytes. Monitoring has 2200 positives in a separate key,
+with label/category removed from the upload. All 20,000 observations in each
+file validate, IDR/+07:00 retained. Targets are simulated ATO/P04/P05; no actual
+counterparty, balances, account ownership or reviewer provenance is invented.
+
+The new `package_demo_dataset` CLI checks source hashes, unique IDs, a one-to-one
+scenario join, nonoverlapping observations and identical mapping/schema, and
+refuses overwriting. Its job is conversion/packaging, not changing generation or
+labels. Original datasets, enterprise 1.4.0, shared Tiny/Small and existing research
+artifacts remain untouched. CSV/ZIP stay local under ignored ml_data; reproduction
+commands and a portable guide accompany the archive.
+
+Real FastAPI endpoints/migrations are rehearsed on a verified private PostgreSQL
+cluster, stopped after verification. Native 70% split is
+14,000 TRAIN/3,001 VAL/2,999 TEST because ties stay whole.
+Defaults plus urutan/arus fit all 3 native candidates; validation AP selects
+LightGBM and native default threshold 0.1852163641, frozen before its sole final
+disclosure. Approval/activation is exercised only on this private DB. Monitoring
+accepts 20,000 with 0 quarantine; 194 rule alerts, 267 grouped model alerts and 3,255
+flagged transactions. Against the synthetic key: TP 2170/FP 1085/FN 30/TN 16715,
+precision 66.67% and recall 98.64%. Validation P 64.10%/R 98.88%, selected final
+P 68.09%/R 98.53%. These different populations are not compared to the 615-row
+study or called independent bank evidence. Generator scenario coverage was
+already known; no label/seed/threshold tuning follows the rehearsal result.
+
+All 18 API checks pass, including real authentication, role denial, save/submit/
+approval, monitoring, stored reasons, escalation, case creation, audit and
+duplicate-upload rejection. Nineteen focused packaging/generator checks pass
+(4 new). Existing numerical/deprecation warnings are retained. No frontend
+change, new browser UAT, full backend-suite rerun, live DB access or live model
+activation is claimed. [Checks and archive manifest](demo_20261201_checks.json)
+record data hashes, environment, measurements and limitations.
+
+**Decisions I took myself:** AS-30 separate synthetic draws, checksum-preserving
+packaging, separate presenter key, native predeclared model selection and private
+API rehearsal. **Capstone:** Dataset dan panduan siap memperagakan alur FCIP;
+salah flag tetap terlihat dan seluruh keputusan demo dijelaskan sebagai simulasi.
