@@ -1,9 +1,34 @@
 # FCIP — Progress Status
 
-**As of 20 November 2026 · roughly 20% of MVP scope (3 November estimate; not recounted by the safeguards or UI/ML exercises)**
+**As of 1 December 2026 · roughly 20% of MVP scope (3 November estimate; not recounted by the appearance or UI/ML exercises)**
 
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
+
+## 1 December — V-TEKI palette and fonts, existing UI retained
+
+Jevon supplies a screenshot and explicitly limits changes to colour and fonts.
+The public V-TEKI stylesheet verifies navy #051c2c, Bodoni Moda headings and
+Inter text. Self-host two Latin variable WOFF2 files with their SIL OFL texts,
+use neutral surfaces/navy actions and recolour the existing login, favicon and
+browser theme. Existing semantic statuses remain. No new imagery, dependency,
+JSX, layout/spacing/grid/radius/breakpoint, wording, API/backend or ML/data change.
+
+**Verification:** production build and62 fixture browser checkpoints pass;
+both fonts load locally. CSS parsing confirms1,412 non-colour/non-font
+declarations and selectors/media queries retain the prior values. Sixteen
+selected text/control contrast pairs pass. QA covers320–1440px plus landscape/
+reduced motion; screenshots contain invented fixtures and no API request reaches
+the live backend. The QA harness waits for the existing menu transition before
+keyboard assertions; no production focus change. No backend test rerun or live
+UAT claimed. [Checks](ui_brand_20261201_checks.json),
+[preview](screenshots/brand-20261201/1440-beranda.png),
+[design reference](../design-system/fcip/MASTER.md).
+
+**Decisions I took myself:** AS-29 verified reference fonts, self-hosted licensed
+assets, darker muted grey for contrast and semantic colour-token substitutions.
+**Ringkasan capstone:** Palet dan font diselaraskan dengan V-TEKI; UI dan logika
+aplikasi tetap dipertahankan.
 
 ## 20 November — optional transaction context and offline comparison
 

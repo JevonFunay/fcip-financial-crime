@@ -1,8 +1,9 @@
 # FCIP Clear — interface design system
 
-Updated 17 November 2026. Jevon explicitly requests a fresh redesign for people
-without technical knowledge, using `ui-ux-pro-max`. AS-26 supersedes the visual
-and short-copy choices in AS-21–24. The ML/data work remains separate.
+Updated 1 December 2026. The 17 November beginner-focused redesign (AS-26)
+remains the interface foundation. Jevon now requests **only palette and font**
+alignment with his V-TEKI screenshot, retaining the current UI. AS-29 overrides
+the earlier colour/type choices only. The ML/data work remains separate.
 
 ## Product direction
 
@@ -48,14 +49,14 @@ these tokens. Existing `--blue` names alias the primary colour.
 
 | Role | Treatment |
 | --- | --- |
-| Canvas | Pale blue-grey `#f5f7fc`, white content surfaces |
-| Primary | Cobalt `#3159ce`, white label, darker hover |
-| Navigation | Ink navy `#152a4e`, pale labels, cobalt selected route |
-| Text | Navy `#182b4c`, secondary `#435470`, muted `#63718a` |
-| Guidance | Pale blue panels, a short title and useful next action |
+| Canvas | Neutral `#fafafa`, white content surfaces |
+| Primary | V-TEKI navy `#051c2c`, white label, `#12374c` hover |
+| Navigation | Navy `#051c2c`, pale `#c7d0d7` labels, `#24465b` selected route |
+| Text | Navy `#051c2c`, secondary `#3c4e5d`, muted `#5d6c78` |
+| Guidance | Neutral `#eef2f5` panels, the same titles and actions |
 | Pending | Amber label and explicit status; never colour alone |
 | Success / failure | Green / red plus words and recovery information |
-| Typography | Local Avenir Next, Segoe UI or system sans; no font requests |
+| Typography | Bodoni Moda headings, Inter body/controls; self-hosted Latin variable WOFF2 with SIL OFL licences; existing monospace IDs |
 | Surfaces | 12 px controls, 20 px panels, quiet shadows and generous spacing |
 | Interaction | Visible focus, labelled SVG icons, CSS 150 ms feedback |
 
@@ -63,6 +64,36 @@ Values, radii, breakpoints and spacing are reversible design choices rather than
 FRD/TRD numerical requirements. The checked main text/background pairs meet 4.5:1
 contrast, following the skill's accessibility guidance. This check does not
 constitute a complete accessibility certification.
+
+### V-TEKI reference alignment — 1 December 2026
+
+The supplied screenshot is the visual reference. The public
+[V-TEKI site](https://www.v-teki.com/) and its
+[stylesheet](https://www.v-teki.com/_next/static/css/a1d567c59644fb84.css)
+verify `Bodoni Moda` for serif headings, `Inter` for sans text, navy `#051c2c`,
+white, `#fafafa`, pale `#c7d0d7` and accent blue `#2251ff`. Derived neutral
+shades fit the existing dashboard; muted text is darkened enough to meet the
+selected contrast checks. Existing success/warning/error meanings remain.
+The login's existing introduction panel uses navy/white; no image or hero
+component is added. Font families and heading weight follow the reference;
+font sizes, line heights, grids, padding, radii, breakpoints, navigation, copy,
+controls and interactions retain their existing declarations/implementation.
+Natural text wrapping can differ with the new font metrics.
+
+Fonts are served from `frontend/public/fonts/` with `font-display: swap` and
+same-origin preloads. Their original SIL Open Font License texts are included;
+there are no runtime Google Fonts requests or new package dependencies.
+The skill's generic typography searches did not match this supplied reference;
+its React font searches returned no verified match. Those suggestions are not
+adopted. Exact font identification comes from V-TEKI's stylesheet, while the
+skill's verified contrast guidance and font-loading quick reference guide QA.
+
+Verification: 1,412 non-colour/non-font CSS declarations and all existing
+selectors/media queries match the pre-change revision; 16 selected text/control
+contrast pairs pass. Existing fixture browser checks pass on phone/tablet/
+desktop and landscape with reduced motion; screenshots show invented QA data.
+See [the checks](../../docs/ui_brand_20261201_checks.json) and
+[preview](../../docs/screenshots/brand-20261201/1440-beranda.png).
 
 ## Explain findings faithfully
 

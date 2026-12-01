@@ -4,10 +4,10 @@
 Intelligence Platform capstone: what the project is, what the spec demands, what
 is actually built, what is deliberately not built, and what is still undecided.
 
-Last updated: **20 November 2026** · latest scope estimate in
+Last updated: **1 December 2026** · latest scope estimate in
 [PROGRESS.md](PROGRESS.md) is roughly 20% (3 November; not recounted by this audit).
 
-**Current handoff:** §18–26, [the Lab guide](LAB_THIN_SLICE.md) and
+**Current handoff:** §18–27, [the Lab guide](LAB_THIN_SLICE.md) and
 [PROGRESS.md](PROGRESS.md) describe the current application after the team's
 27 October/3 November work: nine roles, model approval and monitoring, and
 P01–P10 app rules. CF-05(b) is recorded as answered; an MLRO controls model
@@ -56,6 +56,14 @@ reference; no strict detection improvement or activation. All 12 offline
 candidate artifacts reproduce validation scores/explanations. The probe amount-
 jump feature has no TRAIN support and is excluded. AS-28 records implementation
 choices; no new final, generator/shared-data change or stage reorder.
+
+**1 December palette/font alignment:** Jevon supplies a V-TEKI screenshot and
+explicitly requests preserving the current UI while changing only colours/fonts.
+§27, AS-29 and the [design system](../design-system/fcip/MASTER.md) record the
+navy/neutral palette and self-hosted Bodoni Moda/Inter families verified from
+V-TEKI's public stylesheet. Layout, copy, controls, frontend application logic
+and ML/data/backend remain unchanged. [Checks](ui_brand_20261201_checks.json)
+record CSS scope, contrast, font loading and isolated browser QA.
 
 The [4 November Lab repair](ml/lab_repair_20261104.md) passes 913 distinct backend
 checks and the frontend build. It fixes evaluation/mapping leakage, adds a
@@ -995,6 +1003,20 @@ candidates before fitting, reuses 70/15/15 roles on the existing source and
 reports validation only. Channel-frequency removal is an ablation, not proof
 of removing all source shortcuts. No label/generator change or TEST scoring;
 keep every result OFFLINE_DRAFT and retain warnings/source/code/artifact hashes.
+
+**AS-29 — authorised palette/font-only V-TEKI alignment (1 Dec):** Jevon asks
+for his supplied screenshot's palette/fonts and explicitly preserves the UI.
+Use V-TEKI's verified navy #051c2c, white and neutral greys, with its #2251ff
+accent for focus/information. Bodoni Moda headings and Inter body/controls are
+self-hosted Latin variable WOFF2 with original SIL OFL texts and font-display
+swap; keep monospace IDs. Derived neutrals/hover/navigation shades are reversible
+presentation choices, not FRD numerical requirements. Darken muted text for
+selected 4.5:1 contrast pairs; preserve semantic status colours. Recolour existing
+panels/buttons/favicon/browser theme without adding imagery, routes or content.
+Heading weight follows the reference; all font sizes/line heights and non-colour/
+non-font declarations remain. Existing JSX/behaviour/spacing/grid/radii/responsive
+rules are untouched. No new dependency, backend, data, ML, generator, activation
+or security change. Local font assets replace runtime third-party font loading.
 
 ### TRD §1.5 — conflicts still open
 
@@ -2569,3 +2591,39 @@ handling, explicit counterparty mapping, validation-only variants/ablation and
 finite saved-artifact replay. **Capstone:** Sistem kini dapat mempelajari lebih
 banyak hubungan transaksi yang datanya tersedia. Eksperimen belum meningkatkan
 jumlah kasus tertangkap atau salah flag; seluruh kandidat tetap draft offline.
+
+---
+
+## 27. Palette and font alignment only — 1 December 2026
+
+Jevon supplies a screenshot of v-teki.com and explicitly retains the current UI,
+requesting colours and fonts only. UI/UX Pro Max is applied to this narrow scope;
+AS-29 records the reversible choices. The public reference stylesheet identifies
+Bodoni Moda/Inter and #051c2c navy. Existing cards/navigation/buttons move from
+cobalt/pale blue to navy/neutral whites/greys; the existing login introduction
+uses navy and white. No layout, copy, component hierarchy or interaction changes.
+The browser theme and existing shield favicon are recoloured, not redesigned.
+
+Two licensed variable WOFF2 files are self-hosted with preload/font-display swap;
+monospace identifiers remain. Selected foreground/background pairs meet 4.5:1
+for text and 3:1 for the checked control boundary. The selected muted grey is
+slightly darker than the first candidate for contrast. No third-party runtime
+font request, new font package or external image is needed. Natural line breaks
+can differ with font metrics; existing font sizes/line heights stay unchanged.
+
+Verification is in [the checks](ui_brand_20261201_checks.json),
+[fixture screenshots](screenshots/brand-20261201/checks.json) and the updated
+[design reference](../design-system/fcip/MASTER.md). A CSS parser confirms all
+1,412 non-colour/non-font declarations plus selectors/media queries match HEAD
+before this change. Sixteen selected contrast pairs pass. The existing 62
+browser checkpoints pass with the two fonts loaded, across320/375/768/1024/1440
+and landscape/reduced-motion states; every API response is intercepted fixture
+data. The QA-only harness waits for the existing menu transition before keyboard
+assertions; production focus/menu logic is unchanged. Production build passes.
+No backend-suite rerun, live DB access, real-data browser UAT or full accessibility
+certification is claimed for this appearance-only stage.
+
+**Decisions I took myself:** AS-29 exact reference font identification, same-origin
+licensed fonts, accessible derived neutral shades and colour-only component
+token substitutions. **Capstone:** Warna dan font mengikuti referensi V-TEKI;
+susunan UI, alur kerja dan hasil ML tetap sama.

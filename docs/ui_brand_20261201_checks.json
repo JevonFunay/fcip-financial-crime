@@ -1,0 +1,191 @@
+{
+  "base_head": "5f4ff04e7528678ed55a022a80369be47d69f942",
+  "date": "2026-12-01",
+  "scope": "Palette and fonts only; preserve existing UI structure, behaviour, size/spacing and ML/backend/data.",
+  "reference": {
+    "website": "https://www.v-teki.com/",
+    "stylesheet": "https://www.v-teki.com/_next/static/css/a1d567c59644fb84.css",
+    "stylesheet_sha256": "f3674aac7c51976baf163186b47205e9612d5545af1e38bdaca4d8db6ac75476",
+    "verified_fonts": [
+      "Bodoni Moda",
+      "Inter"
+    ],
+    "verified_navy": "#051c2c",
+    "verified_accent": "#2251ff"
+  },
+  "fonts": [
+    {
+      "family": "Bodoni Moda",
+      "font_url": "https://fonts.gstatic.com/s/bodonimoda/v28/aFTQ7PxzY382XsXX63LUYJSKSKjWXFBP.woff2",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bodonimoda/OFL.txt",
+      "file": "frontend/public/fonts/bodoni-moda-latin-variable.woff2",
+      "bytes": 46248,
+      "sha256": "fe710b15e2acd1f30159cec96b10c3455a32d27104c29d4027c5465d81fc11fe"
+    },
+    {
+      "family": "Inter",
+      "font_url": "https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7W0Q5nw.woff2",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt",
+      "file": "frontend/public/fonts/inter-latin-variable.woff2",
+      "bytes": 48432,
+      "sha256": "c940764593d0fe5d596be327ca7558855e018039fb78509aa21921fd3644c3e4"
+    }
+  ],
+  "runtime_fonts": {
+    "body": "Inter, \"Segoe UI\", -apple-system, \"system-ui\", sans-serif",
+    "heading": "\"Bodoni Moda\", Georgia, \"Times New Roman\", serif",
+    "fonts": [
+      {
+        "family": "Inter",
+        "status": "loaded"
+      },
+      {
+        "family": "Bodoni Moda",
+        "status": "loaded"
+      }
+    ],
+    "sansLoaded": true,
+    "headingLoaded": true
+  },
+  "style_scope_audit": {
+    "files": [
+      "src/index.css",
+      "src/tokens.css",
+      "src/operations.css",
+      "src/guide.css"
+    ],
+    "declarations_verified": 1412,
+    "preserved": "Selectors, media queries and non-colour/non-font declarations; sizes, spacing, grid, positioning, border widths/radii and motion match HEAD.",
+    "passed": true
+  },
+  "unchanged_application_source_files": 37,
+  "contrast_pairs": [
+    {
+      "foreground": "--ink",
+      "background": "--panel",
+      "ratio": 17.371,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--text-secondary",
+      "background": "--panel",
+      "ratio": 8.607,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--muted",
+      "background": "--panel",
+      "ratio": 5.41,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--muted",
+      "background": "--surface-muted",
+      "ratio": 4.769,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--text-secondary",
+      "background": "--primary-soft",
+      "ratio": 7.646,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--on-primary",
+      "background": "--primary",
+      "ratio": 17.371,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--on-primary",
+      "background": "--primary-hover",
+      "ratio": 12.526,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--nav-muted",
+      "background": "--nav-bg",
+      "ratio": 11.111,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--nav-muted",
+      "background": "--nav-active",
+      "ratio": 6.39,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--nav-text",
+      "background": "--nav-surface",
+      "ratio": 13.372,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--feature-muted",
+      "background": "--feature-bg",
+      "ratio": 11.111,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--green",
+      "background": "--green-soft",
+      "ratio": 5.422,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--amber",
+      "background": "--amber-soft",
+      "ratio": 6.056,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--red",
+      "background": "--red-soft",
+      "ratio": 5.719,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--info",
+      "background": "--info-soft",
+      "ratio": 5.142,
+      "minimum": 4.5
+    },
+    {
+      "foreground": "--control-border",
+      "background": "--panel",
+      "ratio": 3.167,
+      "minimum": 3
+    }
+  ],
+  "browser": {
+    "check_count": 62,
+    "live_backend_requests": 0,
+    "runtime_errors": [],
+    "unmocked_requests": [],
+    "fixture_data_only": true,
+    "report": "docs/screenshots/brand-20261201/checks.json",
+    "report_sha256": "6e7b761cbe7edc6df218a7f29f4a8016fd01f0a7ce4cca25d05e822fdd13d295",
+    "note": "Adapted existing runner in a temporary file: separate output directory, await fonts and settled sidebar transition before keyboard assertions. No production JS/interaction change.",
+    "dedicated_browser_closed": true,
+    "qa_vite_stopped": true
+  },
+  "frontend_build": {
+    "command": [
+      "npm",
+      "run",
+      "build"
+    ],
+    "exit_code": 0,
+    "javascript_kb": 473.8,
+    "css_kb": 89.19
+  },
+  "backend_tests_rerun": false,
+  "live_database_accessed": false,
+  "ml_or_dataset_changed": false,
+  "skill": "ui-ux-pro-max",
+  "limitations": [
+    "Reference colours are mapped to existing semantic roles; derived neutral shades are selected for contrast.",
+    "Font metrics naturally change line wrapping; font sizes/line heights/layout declarations stay unchanged.",
+    "Selected contrast pairs and fixture QA are not full WCAG certification or real-user UAT."
+  ]
+}

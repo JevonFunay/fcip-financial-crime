@@ -1,6 +1,21 @@
-/* FCIP Clear: approachable transaction review. See design-system/fcip/MASTER.md. */
+/* FCIP Clear: V-TEKI palette/type, existing layout. See design-system/fcip/MASTER.md. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-latin-variable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Bodoni Moda";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("/fonts/bodoni-moda-latin-variable.woff2") format("woff2");
+}
 :root {
-  --font-sans: "Avenir Next", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-heading: "Bodoni Moda", Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
@@ -18,26 +33,26 @@
   --space-10: 40px;
   --space-12: 48px;
 
-  --ink: #182b4c;
-  --text-secondary: #435470;
-  --muted: #63718a;
-  --canvas: #f5f7fc;
+  --ink: #051c2c;
+  --text-secondary: #3c4e5d;
+  --muted: #5d6c78;
+  --canvas: #fafafa;
   --panel: #ffffff;
-  --surface-subtle: #f8faff;
-  --surface-muted: #edf1f8;
-  --line: #e1e7f1;
-  --line-subtle: #edf1f7;
-  --control-border: #96a5be;
-  --line-strong: #b8c5da;
-  --primary: #3159ce;
-  --primary-hover: #2446ac;
-  --primary-soft: #edf2ff;
-  --primary-border: #c3d1fa;
+  --surface-subtle: #f6f7f8;
+  --surface-muted: #eef1f3;
+  --line: #dce2e6;
+  --line-subtle: #edf0f2;
+  --control-border: #8293a0;
+  --line-strong: #b9c4cc;
+  --primary: #051c2c;
+  --primary-hover: #12374c;
+  --primary-soft: #eef2f5;
+  --primary-border: #c7d0d7;
   --on-primary: #ffffff;
-  --focus: #3159ce;
-  --feature-bg: #2145a0;
+  --focus: #2251ff;
+  --feature-bg: #051c2c;
   --feature-ink: #ffffff;
-  --feature-muted: #dde8ff;
+  --feature-muted: #c7d0d7;
   --green: #1d7158;
   --green-soft: #ecf8f2;
   --green-border: #b5ddca;
@@ -47,27 +62,27 @@
   --red: #ac344b;
   --red-soft: #fff1f4;
   --red-border: #edc0cc;
-  --info: #3159ce;
-  --info-soft: #edf2ff;
+  --info: #2251ff;
+  --info-soft: #f0f3ff;
   --chart-recall: #087d83;
   --chart-guide: #6c7d8d;
 
-  --nav-bg: #152a4e;
-  --nav-surface: #20395f;
-  --nav-line: #31486d;
+  --nav-bg: #051c2c;
+  --nav-surface: #123246;
+  --nav-line: #2e4858;
   --nav-text: #ffffff;
-  --nav-muted: #c1cee2;
+  --nav-muted: #c7d0d7;
   --nav-accent: #ffffff;
-  --nav-active: #3159ce;
-  --scrim: #10263499;
+  --nav-active: #24465b;
+  --scrim: #051c2c99;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 20px;
   --radius-xl: 28px;
-  --shadow-sm: 0 2px 5px #152a4e03, 0 10px 28px #152a4e03;
-  --shadow-md: 0 12px 32px #152a4e0c;
-  --shadow-login: 0 12px 48px #152a4e0d;
-  --shadow-drawer: 16px 0 48px #10263426;
+  --shadow-sm: 0 2px 5px #051c2c03, 0 10px 28px #051c2c03;
+  --shadow-md: 0 12px 32px #051c2c0c;
+  --shadow-login: 0 12px 48px #051c2c0d;
+  --shadow-drawer: 16px 0 48px #051c2c26;
   --motion-fast: 150ms;
   --motion-normal: 220ms;
   --sidebar-width: 256px;
