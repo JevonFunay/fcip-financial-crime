@@ -5,6 +5,24 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 4 December — company README and deployment handoff
+
+A short Indonesian README lists all nine demo logins, local startup and server
+setup. The environment template derives the database URL and explains HTTPS
+origins and secrets. Compose waits for API readiness and keeps published ports
+on loopback. The server override keeps PostgreSQL private to Compose and runs
+Uvicorn without reload. Seed logs omit credentials. Three assistant instruction
+and handoff files are removed from Git tracking and kept as ignored local files.
+
+Both Compose paths pass in isolated Docker installations. All nine demo logins
+work with their expected roles. Repeated seed skips existing accounts. The
+server health, CORS, refresh cookie headers, port bindings and static frontend
+build pass. The company provides the HTTPS web server and reverse proxy.
+
+**Decisions I took myself** — AS-32 local defaults, server override and local
+retention of assistant files. **Ringkasan capstone** — Perusahaan mendapat
+panduan instalasi ringkas, akun demo, dan konfigurasi server.
+
 ## 4 December — supplied company logo
 
 Add Jevon's original white-background V-TEKI PNG, copied unchanged from Compro,

@@ -3,7 +3,6 @@
 Run via: docker compose exec backend python -m app.scripts.seed
 Users only: docker compose exec backend python -m app.scripts.seed --users-only
 """
-import os
 import argparse
 from datetime import date
 
@@ -15,8 +14,6 @@ from app.models.account import Account
 from app.models.customer import Customer
 from app.models.enums import EntityType, UserRole
 from app.models.user import User
-
-print("DATABASE_URL YANG DIBACA:", os.getenv("DATABASE_URL"))
 
 DEV_PASSWORD = "DevPassword123!"
 
@@ -61,7 +58,7 @@ def seed_users(db: Session) -> None:
             print(f"skip (already exists): {email}")
             continue
         db.add(User(email=email, hashed_password=hash_password(DEV_PASSWORD), full_name=full_name, role=role))
-        print(f"created: {email} ({role.value}) password={DEV_PASSWORD}")
+        print(f"created: {email} ({role.value})")
     db.commit()
 
 

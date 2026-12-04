@@ -24,6 +24,11 @@ frontend/.vite/
 .idea/
 .DS_Store
 
+# Local assistant instructions and handoff
+/AGENTS.md
+/CLAUDE.md
+/HANDOFF_CHATGPT.md
+
 # Docker
 *.log
 docker-compose.override.yml

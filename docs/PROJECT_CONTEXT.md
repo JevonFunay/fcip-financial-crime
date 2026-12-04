@@ -7,7 +7,7 @@ is actually built, what is deliberately not built, and what is still undecided.
 Last updated: **4 December 2026** · latest scope estimate in
 [PROGRESS.md](PROGRESS.md) is roughly 20% (3 November; not recounted by this audit).
 
-**Current handoff:** §18–29, [the Lab guide](LAB_THIN_SLICE.md) and
+**Current handoff:** §18–30, [the Lab guide](LAB_THIN_SLICE.md) and
 [PROGRESS.md](PROGRESS.md) describe the current application after the team's
 27 October/3 November work: nine roles, model approval and monitoring, and
 P01–P10 app rules. CF-05(b) is recorded as answered; an MLRO controls model
@@ -1060,6 +1060,16 @@ colours and whitespace; dimensions are reversible presentation choices, not
 FRD/TRD numerical requirements. Do not use the Institute mark or recreate/recolour
 the supplied image. This extends the earlier palette/font request only as now
 explicitly authorised by Jevon; application workflows and ML remain unchanged.
+
+**AS-32 — company handoff and deployment defaults (4 Dec):** Jevon requests
+an Indonesian README for the company, instructions for all nine seeded demo
+roles, an easier environment template and removal of the three assistant Markdown
+files from the tracked tree. Retain local copies and ignore their root paths.
+Use the existing Compose services with localhost bindings for the demo. The
+server override skips the database port publication and runs the API without
+reload, with static web assets built for the company's HTTPS API URL. The
+company supplies its own web server and reverse proxy. Port choices are
+existing defaults and deployment settings rather than FRD/TRD requirements.
 
 ### TRD §1.5 — conflicts still open
 
@@ -2756,3 +2766,31 @@ self-hosted exact bytes, shared sidebar/login placement, fixed proportional box
 and accessible company name. **Ringkasan capstone:** Logo resmi yang diberikan
 Jevon kini tampil di sidebar serta halaman masuk desktop/ponsel; alur aplikasi
 dan hasil model tetap sama.
+
+
+---
+
+## 30. Company README and deployment handoff — 4 December 2026
+
+The company-facing README covers local installation, nine seeded demo logins,
+and server deployment. `.env.example` derives the Compose database URL from a
+single set of database credentials and explains the browser API URL, HTTPS
+origin and per-installation secrets. The server override runs the API without
+reload on loopback and keeps PostgreSQL on the Compose network. The frontend
+receives only its browser API setting, and the backend readiness check waits
+for migration and API startup before users are seeded. Seed logs omit credentials.
+The requested agent and handoff files are untracked and kept as ignored local
+copies. The existing Git history retains prior versions.
+
+Isolated Docker installations verify local startup, all nine roles via login
+and `/auth/me`, and idempotent seeding. The server override starts against a
+separate new volume with generated secrets. Container inspection confirms port
+bindings. API requests verify CORS and secure refresh cookie headers, and the
+static build embeds its configured HTTPS API URL. This rehearsal uses loopback
+HTTP requests with the example HTTPS origin. Company TLS and hosting remain
+steps for the company's deployment team.
+
+**Decisions I took myself** — AS-32 loopback defaults, a server Compose override,
+static frontend build and retention of local assistant files.
+**Ringkasan capstone** — Panduan serah terima merangkum aplikasi, sembilan akun
+demo, pengaturan server, dan langkah menjalankan FCIP.

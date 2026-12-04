@@ -1,0 +1,9 @@
+# Use alongside docker-compose.yml behind a TLS reverse proxy on this host.
+services:
+  db:
+    ports: !reset []
+
+  backend:
+    ports: !override
+      - "127.0.0.1:8000:8000"
+    command: sh -c "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
