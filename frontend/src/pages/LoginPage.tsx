@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 
 import { errorMessage } from "../api/errors";
+import { CompanyLogo } from "../components/CompanyLogo";
 import { Icon } from "../components/Icon";
 import { useAuth } from "../context/AuthContext";
 
@@ -40,7 +41,7 @@ export function LoginPage() {
     <main className="login">
       <section className="login-intro" aria-label="Mengenal FCIP">
         <div className="brand">
-          <span className="brand-mark"><Icon name="shield" size={25} /></span>
+          <CompanyLogo />
           <span><strong>FCIP<span className="brand-dot">.</span></strong><small>Peninjauan transaksi</small></span>
         </div>
         <div className="login-intro-copy">
@@ -59,9 +60,7 @@ export function LoginPage() {
         <form className="login-card" onSubmit={(e) => void handleSubmit(e)}>
           <div className="login-heading">
             <div className="login-wordmark">
-              <span className="brand-mark" aria-hidden="true">
-                <Icon name="shield" size={21} />
-              </span>
+              <CompanyLogo />
               <strong>FCIP</strong>
             </div>
             <span className="eyebrow">SELAMAT DATANG</span>

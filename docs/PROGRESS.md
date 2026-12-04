@@ -1,9 +1,31 @@
 # FCIP — Progress Status
 
-**As of 1 December 2026 · roughly 20% of MVP scope (3 November estimate; not recounted by the appearance or UI/ML exercises)**
+**As of 4 December 2026 · roughly 20% of MVP scope (3 November estimate; not recounted by the appearance or UI/ML exercises)**
 
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
+
+## 4 December — supplied company logo
+
+Add Jevon's original white-background V-TEKI PNG, copied unchanged from Compro,
+to the sidebar and desktop/mobile login via a shared CompanyLogo. FCIP remains
+visible; intrinsic dimensions, meaningful alt and a proportional 80 × 60 px
+contain box preserve the artwork and reserve space. No new dependency, external
+asset request, backend/ML/data change or workflow change.
+
+**Verification:** production build and 15 explanation tests pass; 64 isolated
+browser checkpoints pass
+(existing 62 plus two logo checks), zero runtime errors/live backend requests.
+Image decode/source dimensions/proportions are checked across responsive routes.
+Visually inspected sidebar, desktop login and mobile login. Historical screenshots
+and the checked-in runner remain unchanged; the temporary QA derivative waits
+for the drawer transition as in prior stages. No full backend suite or real-data
+UAT claimed. [Checks](ui_logo_20261204_checks.json),
+[preview](screenshots/logo-20261204/1440-beranda.png).
+
+**Decisions I took myself:** AS-31 original white-background asset, self-hosted
+copy, shared placements and proportional accessible image. **Ringkasan capstone:**
+Identitas V-TEKI tampil pada sidebar dan halaman masuk tanpa mengubah alur FCIP.
 
 ## 1 December — demo dataset and instructions
 

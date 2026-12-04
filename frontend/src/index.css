@@ -69,6 +69,7 @@ details > summary .icon { margin-right: 8px; }
 .brand { display: flex; align-items: center; gap: 12px; color: var(--nav-text); text-decoration: none; margin: 0 10px 38px; }
 .brand > span:last-child { min-width: 0; }
 .brand-mark { display: inline-grid; place-items: center; width: 42px; height: 42px; flex: 0 0 42px; border-radius: 14px; background: var(--nav-active); color: #fff; }
+.company-logo { display: block; width: 80px; height: 60px; flex: 0 0 80px; object-fit: contain; border-radius: 6px; background: #fff; }
 .brand strong { font-size: 28px; letter-spacing: -1px; line-height: 1.1; }
 .brand-dot { color: var(--nav-muted); }
 .brand small { display: block; margin-top: 5px; color: var(--nav-muted); font-size: 11px; line-height: 1.4; letter-spacing: .25px; }

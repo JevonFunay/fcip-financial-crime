@@ -1,0 +1,480 @@
+{
+  "purpose": "Fictional fixtures for UI behavior only; not ML or production results.",
+  "live_backend_requests": 0,
+  "checks": [
+    {
+      "kind": "responsive",
+      "route": "/",
+      "width": 320,
+      "scroll": 320,
+      "title": "Beranda",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts",
+      "width": 320,
+      "scroll": 320,
+      "title": "Perlu ditinjau",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts/alert-1",
+      "width": 320,
+      "scroll": 320,
+      "title": "Nasabah Contoh",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/cases/case-1",
+      "width": 320,
+      "scroll": 320,
+      "title": "CASE-QA42",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/model-flags",
+      "width": 320,
+      "scroll": 320,
+      "title": "Kenali hasil yang ditandai",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/lab",
+      "width": 320,
+      "scroll": 320,
+      "title": "Pemeriksaan otomatis, langkah demi langkah",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/audit",
+      "width": 320,
+      "scroll": 320,
+      "title": "Riwayat aktivitas",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/guide",
+      "width": 320,
+      "scroll": 320,
+      "title": "Mulai dari yang sederhana.",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/",
+      "width": 375,
+      "scroll": 375,
+      "title": "Beranda",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts",
+      "width": 375,
+      "scroll": 375,
+      "title": "Perlu ditinjau",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts/alert-1",
+      "width": 375,
+      "scroll": 375,
+      "title": "Nasabah Contoh",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/cases/case-1",
+      "width": 375,
+      "scroll": 375,
+      "title": "CASE-QA42",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/model-flags",
+      "width": 375,
+      "scroll": 375,
+      "title": "Kenali hasil yang ditandai",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/lab",
+      "width": 375,
+      "scroll": 375,
+      "title": "Pemeriksaan otomatis, langkah demi langkah",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/audit",
+      "width": 375,
+      "scroll": 375,
+      "title": "Riwayat aktivitas",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/guide",
+      "width": 375,
+      "scroll": 375,
+      "title": "Mulai dari yang sederhana.",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/",
+      "width": 768,
+      "scroll": 768,
+      "title": "Beranda",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts",
+      "width": 768,
+      "scroll": 768,
+      "title": "Perlu ditinjau",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts/alert-1",
+      "width": 768,
+      "scroll": 768,
+      "title": "Nasabah Contoh",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/cases/case-1",
+      "width": 768,
+      "scroll": 768,
+      "title": "CASE-QA42",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/model-flags",
+      "width": 768,
+      "scroll": 768,
+      "title": "Kenali hasil yang ditandai",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/lab",
+      "width": 768,
+      "scroll": 768,
+      "title": "Pemeriksaan otomatis, langkah demi langkah",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/audit",
+      "width": 768,
+      "scroll": 768,
+      "title": "Riwayat aktivitas",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/guide",
+      "width": 768,
+      "scroll": 768,
+      "title": "Mulai dari yang sederhana.",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "Beranda",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "Perlu ditinjau",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts/alert-1",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "Nasabah Contoh",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/cases/case-1",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "CASE-QA42",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/model-flags",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "Kenali hasil yang ditandai",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/lab",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "Pemeriksaan otomatis, langkah demi langkah",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/audit",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "Riwayat aktivitas",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/guide",
+      "width": 1024,
+      "scroll": 1024,
+      "title": "Mulai dari yang sederhana.",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "Beranda",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "Perlu ditinjau",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/alerts/alert-1",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "Nasabah Contoh",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/cases/case-1",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "CASE-QA42",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/model-flags",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "Kenali hasil yang ditandai",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/lab",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "Pemeriksaan otomatis, langkah demi langkah",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/audit",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "Riwayat aktivitas",
+      "overflow": []
+    },
+    {
+      "kind": "responsive",
+      "route": "/guide",
+      "width": 1440,
+      "scroll": 1440,
+      "title": "Mulai dari yang sederhana.",
+      "overflow": []
+    },
+    {
+      "kind": "desktop-company-logo",
+      "passed": true
+    },
+    {
+      "kind": "mobile-company-logo",
+      "passed": true
+    },
+    {
+      "kind": "login-localized-error",
+      "passed": true
+    },
+    {
+      "kind": "drawer-focus-trap",
+      "passed": true
+    },
+    {
+      "kind": "drawer-escape-focus",
+      "passed": true
+    },
+    {
+      "kind": "decision-reason-guard",
+      "passed": true
+    },
+    {
+      "kind": "decision-api-contract",
+      "passed": true
+    },
+    {
+      "kind": "readonly-decision-role",
+      "passed": true
+    },
+    {
+      "kind": "upload-state-retained",
+      "passed": true
+    },
+    {
+      "kind": "model-story-observed-indicators",
+      "passed": true
+    },
+    {
+      "kind": "glossary-and-score-language",
+      "passed": true
+    },
+    {
+      "kind": "visible-small-score-boundary",
+      "passed": true
+    },
+    {
+      "kind": "explicit-label-mapping-contract",
+      "passed": true
+    },
+    {
+      "kind": "evaluation-mapping-lock",
+      "passed": true
+    },
+    {
+      "kind": "empty",
+      "route": "/",
+      "passed": true
+    },
+    {
+      "kind": "empty",
+      "route": "/alerts",
+      "passed": true
+    },
+    {
+      "kind": "empty",
+      "route": "/model-flags",
+      "passed": true
+    },
+    {
+      "kind": "empty",
+      "route": "/audit",
+      "passed": true
+    },
+    {
+      "kind": "empty",
+      "route": "/lab",
+      "passed": true
+    },
+    {
+      "kind": "visible-model-run-errors",
+      "passed": true
+    },
+    {
+      "kind": "mlro-approval-view",
+      "passed": true
+    },
+    {
+      "kind": "approval-reason-guard",
+      "passed": true
+    },
+    {
+      "kind": "compact-mobile-progress",
+      "passed": true
+    },
+    {
+      "kind": "landscape-reduced-motion",
+      "passed": true
+    }
+  ],
+  "runtime_errors": [],
+  "unmocked_requests": [],
+  "stage": "Supplied company logo only",
+  "date": "2026-12-04",
+  "base_head": "ea576db54c98d9077e26131554441af65095cccc",
+  "asset": {
+    "source_filename": "Logo V-TEKI HD.png",
+    "path": "frontend/public/brand/v-teki.png",
+    "sha256": "33e860e8fb9d4fed83b28d992a8912fd08410cf2a7b9fc67ba96361da6e13f65",
+    "bytes": 797813,
+    "source_byte_identical": true,
+    "source_dimensions": [
+      1448,
+      1086
+    ],
+    "render_dimensions": [
+      80,
+      60
+    ],
+    "recoloured": false,
+    "cropped": false
+  },
+  "placements": [
+    "sidebar home link",
+    "desktop login introduction",
+    "mobile login wordmark"
+  ],
+  "verification": {
+    "build": "npm run build: passed (TypeScript + Vite)",
+    "browser": "Temporary derivative of frontend/tests/redesign.browser.mjs using a disposable headless Chrome profile and fixture-only Vite; 64 checkpoints pass.",
+    "temporary_runner_sha256": "0be6b762bae3587d332bd381951803aa42619126e9d5fcabfba61f83b9400869",
+    "additional_assertions": "Company image loaded with original width, meaningful alt and preserved 4:3 display across responsive routes; visible desktop/mobile login image checks.",
+    "qa_only_adjustment": "Wait 250ms for the existing drawer transition before its keyboard focus assertion, as in prior UI verification. Production menu/focus behaviour unchanged.",
+    "visually_inspected": [
+      "1440-beranda.png",
+      "1440-login.png",
+      "375-login.png"
+    ],
+    "backend_suite_rerun": false,
+    "live_database_accessed": false,
+    "real_data_uat": false,
+    "explanation_tests": "npm run test:explanations: 15 passed, 0 failed"
+  },
+  "skill_search": "React image/aspect query returned no verified match. Focused ux image/layout search matched Content Jumping: reserve space. Skill Quick Reference also specifies intrinsic image dimensions and meaningful alt text; no new design system generated.",
+  "limits": [
+    "Screenshots and API results are invented QA fixtures, not application or ML measurements.",
+    "A full backend suite and real-data UAT were not run for this asset-only presentation change."
+  ],
+  "fixture_request_count": 405,
+  "full_browser_report": {
+    "path": "docs/screenshots/logo-20261204/checks.json",
+    "sha256": "e86f3f3ca711d07cf8873306098b5ee5ca61e3aeb1f00e3de87178babde6fd3d"
+  }
+}

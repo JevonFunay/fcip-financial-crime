@@ -4,10 +4,10 @@
 Intelligence Platform capstone: what the project is, what the spec demands, what
 is actually built, what is deliberately not built, and what is still undecided.
 
-Last updated: **1 December 2026** · latest scope estimate in
+Last updated: **4 December 2026** · latest scope estimate in
 [PROGRESS.md](PROGRESS.md) is roughly 20% (3 November; not recounted by this audit).
 
-**Current handoff:** §18–28, [the Lab guide](LAB_THIN_SLICE.md) and
+**Current handoff:** §18–29, [the Lab guide](LAB_THIN_SLICE.md) and
 [PROGRESS.md](PROGRESS.md) describe the current application after the team's
 27 October/3 November work: nine roles, model approval and monitoring, and
 P01–P10 app rules. CF-05(b) is recorded as answered; an MLRO controls model
@@ -64,6 +64,11 @@ navy/neutral palette and self-hosted Bodoni Moda/Inter families verified from
 V-TEKI's public stylesheet. Layout, copy, controls, frontend application logic
 and ML/data/backend remain unchanged. [Checks](ui_brand_20261201_checks.json)
 record CSS scope, contrast, font loading and isolated browser QA.
+
+**4 December company logo:** Jevon supplies the company logo folder. §29 and
+AS-31 record using the original V-TEKI white-background PNG in the sidebar and
+both responsive login identity slots, retaining FCIP. The image is served locally
+with reserved dimensions and accessible text; no application/ML behaviour changes.
 
 **1 December demo dataset and instructions:** Jevon explicitly asks for new
 demo data, steps and an explanation of the Pengelolaan menu. §28 and AS-30
@@ -1045,6 +1050,16 @@ Rehearse approval/activation only in a private temporary DB, not the live app;
 report wrong flags and missed positives honestly. New files demonstrate workflow
 and do not replace the 615-row study or establish independent bank performance.
 Keep raw CSV/ZIP under ignored ml_data; commit tooling, checks and instructions.
+
+**AS-31 — supplied company logo (4 Dec):** Jevon requests adding the company
+logo from `/Users/jevon/Downloads/Compro`. Use the supplied `Logo V-TEKI HD.png`
+white-background artwork, byte-identical and self-hosted, in the sidebar and
+both desktop/mobile login identity slots. Keep the FCIP product name. Choose an
+80 × 60 px 4:3 contain box with a white background, preserving source proportions,
+colours and whitespace; dimensions are reversible presentation choices, not
+FRD/TRD numerical requirements. Do not use the Institute mark or recreate/recolour
+the supplied image. This extends the earlier palette/font request only as now
+explicitly authorised by Jevon; application workflows and ML remain unchanged.
 
 ### TRD §1.5 — conflicts still open
 
@@ -2707,3 +2722,37 @@ record data hashes, environment, measurements and limitations.
 packaging, separate presenter key, native predeclared model selection and private
 API rehearsal. **Capstone:** Dataset dan panduan siap memperagakan alur FCIP;
 salah flag tetap terlihat dan seluruh keputusan demo dijelaskan sebagai simulasi.
+
+
+---
+
+## 29. Supplied V-TEKI company logo — 4 December 2026
+
+Jevon requests the company logo from his `Downloads/Compro` folder. AS-31 records
+choosing the original white-background `Logo V-TEKI HD.png`, copied byte-for-byte
+to `frontend/public/brand/v-teki.png`. The original artwork, proportions, colours
+and whitespace remain intact. A shared CompanyLogo image replaces the generic
+shield in the sidebar and the desktop/mobile login identity slots. FCIP stays
+visible as the product name. The home link includes both company and product;
+meaningful alt text and explicit intrinsic dimensions accompany the image.
+An 80 × 60 px contain box reserves space. No external image host is required.
+
+The production build and all 15 explanation regressions pass. An isolated
+browser rehearsal passes 64 checkpoints
+(the existing 62 plus desktop/mobile company-logo checks), with image decoding,
+original dimensions and 4:3 display checked throughout the responsive routes.
+Phone/tablet/desktop, keyboard drawer interaction and landscape/reduced-motion
+states pass; no runtime errors or live backend requests. A temporary derivative
+of the existing runner writes a new evidence folder, leaving historical evidence
+and the checked-in runner unchanged. As in the previous UI stage, it waits for
+the drawer transition before asserting keyboard focus. Visual inspection covers
+the home sidebar, desktop login and mobile login. The sidebar subtitle naturally
+wraps beside the wider company mark. [Checks](ui_logo_20261204_checks.json) and
+[preview](screenshots/logo-20261204/1440-beranda.png) record the result. No full
+backend-suite rerun or real-data browser UAT is claimed for this logo-only change.
+
+**Decisions I took myself:** AS-31 original white-background company asset,
+self-hosted exact bytes, shared sidebar/login placement, fixed proportional box
+and accessible company name. **Ringkasan capstone:** Logo resmi yang diberikan
+Jevon kini tampil di sidebar serta halaman masuk desktop/ponsel; alur aplikasi
+dan hasil model tetap sama.

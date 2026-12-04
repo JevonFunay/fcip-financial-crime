@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
+import { CompanyLogo } from "./CompanyLogo";
 import { Icon, type IconName } from "./Icon";
 import { SyntheticNotice } from "./Notices";
 
@@ -85,8 +86,8 @@ export function Layout() {
       {menuOpen && <button className="sidebar-backdrop" type="button" aria-label="Tutup navigasi" onClick={closeMenu} />}
       <aside id="main-navigation" ref={sidebar} className={`sidebar ${menuOpen ? "is-open" : ""}`}
         role={menuOpen ? "dialog" : undefined} aria-modal={menuOpen ? true : undefined} aria-label="Navigasi FCIP">
-        <Link to="/" className="brand" aria-label="FCIP, kembali ke beranda">
-          <span className="brand-mark"><Icon name="shield" size={25} /></span>
+        <Link to="/" className="brand" aria-label="V-TEKI · FCIP, kembali ke beranda">
+          <CompanyLogo />
           <span><strong>FCIP<span className="brand-dot">.</span></strong><small>Peninjauan transaksi</small></span>
         </Link>
         <nav aria-label="Navigasi utama">

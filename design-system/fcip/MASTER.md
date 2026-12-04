@@ -1,9 +1,10 @@
 # FCIP Clear — interface design system
 
-Updated 1 December 2026. The 17 November beginner-focused redesign (AS-26)
+Updated 4 December 2026. The 17 November beginner-focused redesign (AS-26)
 remains the interface foundation. Jevon now requests **only palette and font**
 alignment with his V-TEKI screenshot, retaining the current UI. AS-29 overrides
-the earlier colour/type choices only. The ML/data work remains separate.
+the earlier colour/type choices only. On 4 December, Jevon additionally requests
+the supplied company logo (AS-31). The ML/data work remains separate.
 
 ## Product direction
 
@@ -94,6 +95,17 @@ contrast pairs pass. Existing fixture browser checks pass on phone/tablet/
 desktop and landscape with reduced motion; screenshots show invented QA data.
 See [the checks](../../docs/ui_brand_20261201_checks.json) and
 [preview](../../docs/screenshots/brand-20261201/1440-beranda.png).
+
+### Supplied company identity — 4 December 2026
+
+Use `frontend/public/brand/v-teki.png`, copied unchanged from Jevon's supplied
+`Logo V-TEKI HD.png`. The white-background company logo replaces the generic
+shield beside the FCIP name in the sidebar and both desktop/mobile login slots.
+The Institute logo and alternative transparent image are not used. Keep the
+original colours, proportions and whitespace: an 80 × 60 px contain box with
+explicit source dimensions reserves space; no filter, stretch or crop. The image
+has a meaningful company-name alt; the home link names V-TEKI and FCIP. Product
+copy, navigation, palette, fonts and workflows retain the existing design.
 
 ## Explain findings faithfully
 
