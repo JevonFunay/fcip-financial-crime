@@ -5,6 +5,21 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 4 December — local build guide for the company
+
+The README pairs all nine demo emails with their seed password and explains
+local setup, build, run, preview, alternate ports and troubleshooting. The
+server-specific guide and its Compose override are retired. The environment
+example describes the local setup.
+
+An isolated Docker project passes startup, frontend build and preview, nested
+SPA route loading, all nine API logins and return to development mode. Compose
+configuration confirms the alternate ports and origin are aligned.
+
+**Decisions I took myself** — AS-33 use Docker, list passwords in the account
+table, and preview on the same port. **Ringkasan capstone** — Perusahaan dapat
+menjalankan dan mencoba hasil build FCIP secara lokal dengan sembilan akun demo.
+
 ## 4 December — company README and deployment handoff
 
 A short Indonesian README lists all nine demo logins, local startup and server

@@ -1071,6 +1071,12 @@ reload, with static web assets built for the company's HTTPS API URL. The
 company supplies its own web server and reverse proxy. Port choices are
 existing defaults and deployment settings rather than FRD/TRD requirements.
 
+**AS-33 — local build instructions for the company (4 Dec):** Jevon narrows the
+README to local build and execution. Use the existing Docker Compose flow and
+show the default password next to each of the nine demo emails. Document Vite
+preview on the same frontend port so the configured API origin continues to
+work. Retire the server-only Compose override that accompanied the earlier guide.
+
 ### TRD §1.5 — conflicts still open
 
 - **CF-01** (tied to MQ-09): boundary between forbidden autonomous closure and permitted exact-duplicate suppression
@@ -2794,3 +2800,14 @@ steps for the company's deployment team.
 static frontend build and retention of local assistant files.
 **Ringkasan capstone** — Panduan serah terima merangkum aplikasi, sembilan akun
 demo, pengaturan server, dan langkah menjalankan FCIP.
+
+
+**Local build follow-up (AS-33).** The current README covers local setup,
+seeding, Docker build, Vite production build and preview, alternate ports, logs
+and a stop command that preserves the database volume. It pairs each of the
+nine demo emails with the initial password. The environment template describes
+localhost, and the server-only override from the earlier handoff is retired.
+An isolated Docker project verifies startup, migration, seed and all nine API
+logins. The preview serves the built assets and a nested route with SPA fallback;
+switching back to the development frontend works. The alternate ports and API
+origin are checked via rendered Compose configuration.

@@ -1,77 +1,89 @@
 # FCIP · Financial Crime Intelligence Platform
 
-FCIP adalah aplikasi capstone untuk membantu tim meninjau transaksi. Aplikasi
-menerima CSV atau Parquet, menampilkan alasan penandaan dari aturan dan model,
-serta mencatat keputusan petugas, pemeriksaan lanjutan, dan riwayat aktivitas.
-Menu **Atur deteksi** menyediakan alur uji model, persetujuan oleh MLRO, dan
-pemeriksaan transaksi baru. Hasil penandaan menjadi bahan tinjauan petugas.
+FCIP membantu tim meninjau transaksi. Aplikasi menerima CSV atau Parquet,
+menampilkan alasan penandaan dari aturan dan model, serta mencatat keputusan
+petugas, pemeriksaan lanjutan, dan riwayat aktivitas. Menu **Atur deteksi**
+mencakup pengujian model, persetujuan oleh MLRO, dan pemeriksaan transaksi baru.
 
-## Jalankan demo lokal
+## Build dan jalankan di lokal
 
-Dari direktori repository, dengan Docker dan Docker Compose v2.24.4 atau lebih
-baru, jalankan perintah berikut pada instalasi baru.
+Jalankan Docker dan gunakan Docker Compose v2.24.4 atau lebih baru. Buka terminal
+di folder hasil clone, tempat `docker-compose.yml` berada. Docker akan
+menyiapkan PostgreSQL, Python, dan Node.js.
 
-```bash
-cp .env.example .env
-docker compose up -d --build --wait
-docker compose exec backend python -m app.scripts.seed --users-only
-```
-
-Buka [aplikasi](http://localhost:5173) dan masuk dengan salah satu akun demo.
-Status API tersedia di [endpoint health](http://localhost:8000/health). Backend
-menjalankan migrasi database saat mulai. Data disimpan di volume PostgreSQL.
-Untuk port lokal alternatif, gunakan `docker-compose.override.example.yml`.
-
-## Akun demo
-
-Password awal untuk semua akun demo baru adalah `DevPassword123!`.
-Perintah seed bisa dijalankan ulang dan mempertahankan password akun yang sudah
-ada. Gunakan akun bawaan ini di lingkungan demo privat dengan data sintetis.
-
-| Peran | Email |
-| --- | --- |
-| Pengelola data | `dataops@fcip.internal` |
-| Analis | `analyst@fcip.internal` |
-| Peninjau transaksi | `triage@fcip.internal` |
-| Petugas pemeriksaan | `investigator@fcip.internal` |
-| Penanggung jawab pemeriksaan | `senior-investigator@fcip.internal` |
-| Penanggung jawab kepatuhan (MLRO) | `mlro@fcip.internal` |
-| Auditor internal | `auditor@fcip.internal` |
-| Manajemen | `management@fcip.internal` |
-| Administrator | `admin@fcip.internal` |
-
-Untuk mencoba alur deteksi lengkap, ikuti [panduan demo](docs/DEMO_FRESH_DATA.md).
-Panduan mencakup pembuatan dataset sintetis, unggahan, persetujuan model, dan
-peninjauan temuan. Sesuaikan alamat localhost pada panduan dengan port instalasi.
-
-## Pasang di server perusahaan
-
-1. Salin `.env.example` menjadi `.env` pada instalasi baru. Buat nilai terpisah
-   untuk `POSTGRES_PASSWORD` dan `JWT_SECRET_KEY` dengan `openssl rand -hex 32`.
-   Siapkan nilai database sebelum volume PostgreSQL dibuat untuk pertama kali.
-2. Isi `CORS_ORIGINS` dengan origin HTTPS frontend, misalnya
-   `https://fcip.perusahaan.example`, dan `VITE_API_BASE_URL` dengan alamat HTTPS
-   API, misalnya `https://api-fcip.perusahaan.example`. Gunakan domain perusahaan
-   yang sama untuk keduanya dan pertahankan `COOKIE_SECURE=true`.
-3. Jalankan database dan API, lalu buat build frontend.
+1. Buat `.env` dari template pada instalasi baru. Jika `.env` sudah ada, gunakan
+   file tersebut. Nilai di template siap dipakai untuk konfigurasi lokal bawaan.
 
    ```bash
-   docker compose -f docker-compose.yml -f docker-compose.deploy.yml up -d --build --wait backend
-   docker compose -f docker-compose.yml -f docker-compose.deploy.yml run --rm --no-deps --build frontend npm run build
+   cp .env.example .env
    ```
 
-4. Sajikan `frontend/dist` dari web server HTTPS, dengan fallback ke `index.html`
-   untuk rute aplikasi. Arahkan domain API lewat reverse proxy HTTPS ke
-   `127.0.0.1:8000` pada host yang sama. Compose deploy hanya membuka port API
-   pada loopback. Bangun ulang frontend jika alamat API berubah.
+2. Build dan jalankan database, backend, dan frontend. Backend menjalankan
+   migrasi database saat mulai. Opsi `--wait` menunggu sampai layanan siap.
 
-Untuk demo di server privat, buat akun bawaan dengan perintah berikut.
+   ```bash
+   docker compose up -d --build --wait
+   docker compose ps
+   ```
+
+3. Buat akun demo, lalu buka [FCIP](http://localhost:5173) dan masuk memakai
+   salah satu akun pada tabel. Anda dapat memeriksa [status API](http://localhost:8000/health).
+
+   ```bash
+   docker compose exec backend python -m app.scripts.seed --users-only
+   ```
+
+## Akun dan password demo
+
+Tabel ini berisi password awal akun yang baru dibuat oleh perintah seed.
+Menjalankan seed lagi mempertahankan password akun yang sudah ada.
+
+| Peran | Email | Password awal |
+| --- | --- | --- |
+| Pengelola data | `dataops@fcip.internal` | `DevPassword123!` |
+| Analis | `analyst@fcip.internal` | `DevPassword123!` |
+| Peninjau transaksi | `triage@fcip.internal` | `DevPassword123!` |
+| Petugas pemeriksaan | `investigator@fcip.internal` | `DevPassword123!` |
+| Penanggung jawab pemeriksaan | `senior-investigator@fcip.internal` | `DevPassword123!` |
+| Penanggung jawab kepatuhan (MLRO) | `mlro@fcip.internal` | `DevPassword123!` |
+| Auditor internal | `auditor@fcip.internal` | `DevPassword123!` |
+| Manajemen | `management@fcip.internal` | `DevPassword123!` |
+| Administrator | `admin@fcip.internal` | `DevPassword123!` |
+
+Gunakan akun bawaan untuk uji lokal dengan data sintetis. Untuk membuat dataset
+contoh dan mencoba alur peninjauan, ikuti panduan demo. Gunakan port dari README
+ini jika portnya berbeda dari yang tercantum di panduan. [Panduan demo](docs/DEMO_FRESH_DATA.md)
+
+## Periksa hasil build frontend
+
+Saat aplikasi lokal berjalan, jalankan perintah berikut. Vite menyimpan hasil
+build di `frontend/dist` dan memakai alamat API dari konfigurasi aktif.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.deploy.yml exec backend python -m app.scripts.seed --users-only
+docker compose exec frontend npm run build
 ```
 
-Untuk instalasi yang dapat diakses publik, siapkan akun perusahaan dengan
-kredensial tersendiri.
-Untuk tinjauan sebelum penggunaan pada transaksi nyata, lihat
-[status kesiapan deteksi](docs/ML_READINESS.md).
+Untuk mencoba hasil build di alamat aplikasi yang sama, hentikan frontend
+sementara dan jalankan preview. Database dan backend tetap berjalan.
+
+```bash
+docker compose stop frontend
+docker compose run --rm --no-deps --service-ports frontend npm run preview -- --host 0.0.0.0 --port 5173 --strictPort
+```
+
+Buka kembali alamat aplikasi lokal. Akhiri preview dengan `Ctrl+C`, lalu jalankan
+`docker compose start frontend` untuk kembali ke mode pengembangan. Tunggu sampai
+Vite siap sebelum membuka ulang halaman.
+
+## Port, log, dan penghentian
+
+- Jika port `5173` atau `8000` terpakai, salin `docker-compose.override.example.yml`
+  ke `docker-compose.override.yml` sebelum menjalankan Compose. Konfigurasi ini
+  menyesuaikan URL API dan origin browser. Aplikasi tersedia di
+  [port 5176](http://localhost:5176) dengan [API pada port 8001](http://localhost:8001/health).
+- Jika port PostgreSQL `5432` terpakai, ubah port host pada pemetaan database di
+  `docker-compose.yml`, misalnya dari `127.0.0.1:5432:5432` menjadi
+  `127.0.0.1:5433:5432`. Pertahankan port internal dan URL database.
+- Untuk memeriksa kendala startup, jalankan `docker compose logs --tail=100 backend db`.
+- Untuk menghentikan aplikasi, jalankan `docker compose down`. Data PostgreSQL
+  tetap tersimpan di volume untuk sesi berikutnya.
