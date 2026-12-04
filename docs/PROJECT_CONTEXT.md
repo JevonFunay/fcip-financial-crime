@@ -1077,6 +1077,13 @@ show the default password next to each of the nine demo emails. Document Vite
 preview on the same frontend port so the configured API origin continues to
 work. Retire the server-only Compose override that accompanied the earlier guide.
 
+**AS-34 — ready-to-use local environment in the repository (4 Dec):** Jevon
+asks to include the requested `.env` directly in the project. Track
+`config/local/.env` with the public localhost demo values from `.env.example`, so
+new users can copy it into place from their clone. The Git ignore exception
+covers only that path. Existing private `.env` settings stay in the project
+root and continue to drive the current database.
+
 ### TRD §1.5 — conflicts still open
 
 - **CF-01** (tied to MQ-09): boundary between forbidden autonomous closure and permitted exact-duplicate suppression
@@ -2811,3 +2818,10 @@ An isolated Docker project verifies startup, migration, seed and all nine API
 logins. The preview serves the built assets and a nested route with SPA fallback;
 switching back to the development frontend works. The alternate ports and API
 origin are checked via rendered Compose configuration.
+
+
+**In-repository `.env` follow-up (AS-34).** The company can copy the ready-made
+`config/local/.env` from the checkout. Its values match the existing localhost
+demo template. Fresh Docker startup, account seeding and demo login pass after
+copying the file into the root of an isolated checkout. The current local app
+uses its existing ignored `.env`.

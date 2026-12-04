@@ -18,6 +18,8 @@ frontend/.vite/
 .env
 .env.*
 !.env.example
+# Versioned settings for a fresh localhost demo. Keep private values in /.env.
+!/config/local/.env
 
 # Editors / OS
 .vscode/

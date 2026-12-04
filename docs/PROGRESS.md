@@ -5,6 +5,17 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 4 December — local `.env` included in the project
+
+Track `config/local/.env` with public demo defaults and update the README to
+copy it into place on fresh installations. Verify startup, demo seed and login
+from a clean volume in an isolated Docker project. The active local `.env`
+remains private.
+
+**Decisions I took myself** — AS-34 place the ready-made demo `.env` in a narrowly
+allowed subdirectory. **Ringkasan capstone** — Mentor bisa menyiapkan FCIP lokal
+langsung dari hasil clone.
+
 ## 4 December — local build guide for the company
 
 The README pairs all nine demo emails with their seed password and explains

@@ -11,11 +11,12 @@ Jalankan Docker dan gunakan Docker Compose v2.24.4 atau lebih baru. Buka termina
 di folder hasil clone, tempat `docker-compose.yml` berada. Docker akan
 menyiapkan PostgreSQL, Python, dan Node.js.
 
-1. Buat `.env` dari template pada instalasi baru. Jika `.env` sudah ada, gunakan
-   file tersebut. Nilai di template siap dipakai untuk konfigurasi lokal bawaan.
+1. Pada instalasi baru, salin file `.env` demo yang disertakan di repository
+   ke folder utama. File tersebut berisi pengaturan siap pakai untuk localhost.
+   Jika `.env` sudah ada di folder utama, gunakan file tersebut.
 
    ```bash
-   cp .env.example .env
+   cp config/local/.env .env
    ```
 
 2. Build dan jalankan database, backend, dan frontend. Backend menjalankan
