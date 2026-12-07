@@ -296,3 +296,49 @@ def test_case_assignment(client, db, auth_headers, escalated_alert):
     assert res.json()["assigned_to"] == str(inv.id)
     assert res.json()["assigned_to_email"] == "assignee-inv@example.com"
 
+
+
+# --- GET /cases/{id}/report-draft -------------------------------------------------------
+
+
+def _open_case(client, auth_headers, escalated_alert):
+    return client.post(
+        "/cases", headers=auth_headers(UserRole.ROLE_INVESTIGATOR), json={"alert_id": str(escalated_alert.id)}
+    ).json()
+
+
+def test_report_draft_requires_authentication_and_existing_case(client, auth_headers):
+    assert client.get(f"/cases/{uuid.uuid4()}/report-draft").status_code == 401
+    assert client.get(f"/cases/{uuid.uuid4()}/report-draft", headers=auth_headers(UserRole.ROLE_AUDITOR)).status_code == 404
+
+
+def test_report_draft_before_a_decision_says_no_decision_and_is_not_ready(client, auth_headers, escalated_alert):
+    case = _open_case(client, auth_headers, escalated_alert)
+
+    body = client.get(f"/cases/{case['id']}/report-draft", headers=auth_headers(UserRole.ROLE_ANALYST)).json()
+
+    assert body["case_number"] == case["case_number"]
+    assert body["outcome"] is None and body["ready_for_review"] is False
+    assert "belum diajukan" in body["text"]
+    assert "CUST-001" in body["text"] and "P02" in body["text"]
+    assert "bukan bukti pelanggaran" in body["disclaimer"]
+
+
+def test_report_draft_after_an_approved_reporting_decision_is_ready_for_review(client, auth_headers, escalated_alert):
+    case = _open_case(client, auth_headers, escalated_alert)
+    reason = "[LAPOR REGULATOR] Setoran tunai berulang tepat di bawah ambang pelaporan pada dua rekening."
+    client.post(f"/cases/{case['id']}/submit-closure", headers=auth_headers(UserRole.ROLE_INVESTIGATOR), json={"reason": reason})
+    client.post(
+        f"/cases/{case['id']}/evidence", headers=auth_headers(UserRole.ROLE_INVESTIGATOR),
+        params={"evidence_type": "NOTE", "description": "Pola setoran sama pada tiga hari berbeda"},
+        files={"file": ("catatan.txt", b"Pola setoran sama", "text/plain")},
+    )
+    assert client.post(f"/cases/{case['id']}/approve-closure", headers=auth_headers(UserRole.ROLE_MLRO)).status_code == 200
+
+    body = client.get(f"/cases/{case['id']}/report-draft", headers=auth_headers(UserRole.ROLE_AUDITOR)).json()
+
+    assert body["outcome"] == "REPORT" and body["ready_for_review"] is True
+    assert "Layak dilaporkan ke regulator" in body["text"]
+    assert "Setoran tunai berulang" in body["text"]
+    assert "Pola setoran sama pada tiga hari berbeda" in body["text"]
+    assert "Jumlah transaksi" in body["text"]

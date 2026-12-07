@@ -351,7 +351,80 @@ export interface CaseDetail {
   opened_by: string;
   opened_by_email: string;
   assigned_to: string | null;
+  assigned_to_email: string | null;
+  closed_reason: string | null;
+  closure_submitted_by: string | null;
+  closure_approved_by: string | null;
   created_at: string;
   updated_at: string;
   alerts: AlertSummary[];
+}
+
+export interface CaseSummary {
+  id: string;
+  case_number: string;
+  status: CaseStatus;
+  opened_by_email: string;
+  assigned_to: string | null;
+  created_at: string;
+  updated_at: string;
+  alert_count: number;
+}
+
+export interface CaseListResponse {
+  items: CaseSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface EvidenceItem {
+  id: string;
+  case_id: string;
+  uploaded_by_email: string;
+  evidence_type: "DOCUMENT" | "SCREENSHOT" | "NOTE" | "EXTERNAL_LINK" | "OTHER";
+  file_name: string;
+  file_hash: string | null;
+  file_size_bytes: number | null;
+  description: string | null;
+  created_at: string;
+}
+
+export interface EvidenceListResponse {
+  items: EvidenceItem[];
+  total: number;
+}
+
+export interface EntitySearchItem {
+  id: string;
+  customer_ref: string;
+  full_name: string;
+  entity_type: "INDIVIDUAL" | "BUSINESS";
+  alert_count: number;
+}
+
+export interface Entity360 {
+  profile: { id: string; customer_ref: string; full_name: string; entity_type: "INDIVIDUAL" | "BUSINESS"; country: string | null; date_of_birth: string | null; id_number_masked: string | null };
+  accounts: { account_number: string; account_type: string; currency: string; status: string; transaction_count: number }[];
+  transactions: {
+    transaction_count: number; first_transaction_at: string | null; last_transaction_at: string | null;
+    flows: { currency: string; direction: string; transaction_count: number; total_amount: string }[];
+    top_channels: string[];
+  };
+  recent_transactions: { id: string; transaction_ref: string; account_number: string; transaction_date: string; amount: string; currency: string; direction: "CREDIT" | "DEBIT"; channel: string; counterparty_ref: string | null; description: string | null }[];
+  alerts: AlertSummary[];
+  alert_counts: { total: number; by_status: Record<AlertStatus, number> };
+  cases: { id: string; case_number: string; status: CaseStatus; alert_count: number }[];
+  notice: string;
+}
+
+export interface CaseReportDraft {
+  case_id: string;
+  case_number: string;
+  status: CaseStatus;
+  generated_at: string;
+  outcome: "NOT_SUSPICIOUS" | "REPORT" | null;
+  ready_for_review: boolean;
+  disclaimer: string;
+  text: string;
 }

@@ -70,7 +70,7 @@ export function AlertDetailPage() {
     <>
       <Link className="btn-link secondary review-back" to="/alerts"><Icon name="arrow-left" size={16} />Kembali ke daftar temuan</Link>
       <div className="page-header">
-        <div><p className="eyebrow">DETAIL PENINJAUAN · {alert.customer_ref}</p><h1>{alert.customer_name}</h1><p className="page-subtitle">Baca alasan penandaan dan transaksi terkait sebelum menentukan tindak lanjut.</p></div>
+        <div><p className="eyebrow">DETAIL PENINJAUAN · {alert.customer_ref}</p><h1><Link to={`/entities/${alert.customer_id}`}>{alert.customer_name}</Link></h1><p className="page-subtitle">Baca alasan penandaan dan transaksi terkait sebelum menentukan tindak lanjut.</p></div>
         <div className="review-header-status"><div className="review-header-badges"><StatusBadge status={alert.status} /><span className={`review-severity review-severity-${alert.rule.severity.toLowerCase()}`}>Perhatian aturan: {ATTENTION[alert.rule.severity] ?? alert.rule.severity}</span></div><p className="review-priority-help">Tingkat perhatian ditentukan aturan, bukan peluang terjadinya fraud.</p></div>
       </div>
       <div className="review-detail-layout">

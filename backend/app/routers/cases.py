@@ -28,7 +28,9 @@ from app.schemas.case import (
     CaseSummary,
     CaseTransitionRequest,
 )
+from app.schemas.report import CaseReportDraft
 from app.services.audit import OBJECT_CASE, record_transition
+from app.services.case_report import build_case_report
 
 router = APIRouter()
 
@@ -172,6 +174,14 @@ def list_cases(
 @router.get("/{case_id}", response_model=CaseDetail, dependencies=[Depends(require_role(*ALL_ROLES))])
 def get_case(case_id: uuid.UUID, db: Session = Depends(get_db)) -> CaseDetail:
     return _detail(db, case_id)
+
+
+# ── GET /cases/{id}/report-draft ───────────────────────────────────────────────
+
+@router.get("/{case_id}/report-draft", response_model=CaseReportDraft, dependencies=[Depends(require_role(*ALL_ROLES))])
+def get_report_draft(case_id: uuid.UUID, db: Session = Depends(get_db)) -> CaseReportDraft:
+    """Template-based regulator report draft built from stored case data (read-only)."""
+    return build_case_report(db, _get_case_or_404(db, case_id))
 
 
 # ── POST /cases/{id}/start ─────────────────────────────────────────────────────

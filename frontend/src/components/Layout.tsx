@@ -10,6 +10,8 @@ const navigation: { label: string; items: { path: string; label: string; icon: I
   { label: "Ruang kerja", items: [
     { path: "/", label: "Beranda", icon: "grid" },
     { path: "/alerts", label: "Perlu ditinjau", icon: "eye" },
+    { path: "/cases", label: "Pemeriksaan lanjutan", icon: "file" },
+    { path: "/entities", label: "Profil pelanggan", icon: "search" },
     { path: "/model-flags", label: "Hasil otomatis", icon: "activity" },
   ] },
   { label: "Pengelolaan", items: [
@@ -26,6 +28,7 @@ const roleNames: Record<string, string> = {
 function currentPage(path: string) {
   if (path.startsWith("/alerts/")) return "Detail peninjauan";
   if (path.startsWith("/cases/")) return "Pemeriksaan lanjutan";
+  if (path.startsWith("/entities/")) return "Profil pelanggan";
   if (path === "/guide") return "Panduan penggunaan";
   return navigation.flatMap((group) => group.items).find((item) => item.path === path)?.label ?? "Ruang kerja";
 }
