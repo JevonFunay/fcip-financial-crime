@@ -20,9 +20,14 @@ from sqlalchemy.engine import make_url
 from app.config import Settings
 
 DATA_TABLES = ("evidence", "alert_transaction", "case", "alert", "ml_score", "transaction", "processing_log",
-               "quarantine_item", "ingestion_batch", "account", "merchant", "device", "customer")
+               "quarantine_item", "ingestion_batch", "account", "merchant", "device", "customer",
+               # Derived from the dataset: screening results, the relationship graph and narrative drafts.
+               "screening_result", "screening_party", "screening_run", "graph_edge", "graph_node", "graph_version",
+               "narrative_flag", "narrative")
 KNOWN_DEMOS = {"fcip", "fcip_demo_s20261007"}
-KEPT_TABLES = ("users", "sessions", "audit_log", "model_version", "rule", "rule_version", "simulation_result")
+# The watchlist is reference data and the AI usage log is a historical record, like audit_log.
+KEPT_TABLES = ("users", "sessions", "audit_log", "model_version", "rule", "rule_version", "simulation_result",
+               "watchlist_version", "watchlist_record", "ai_usage_log")
 
 
 def _allowed(name: str) -> bool:

@@ -1,0 +1,21 @@
+list_record_id,list_type,primary_name,aliases,date_of_birth,nationality,country,position_or_role,note
+WL-0001,PEP_SYNTHETIC,Budi Santoso,Budi Santosa|B. Santoso,1971-06-02,ID,ID,Pejabat daerah fiktif,Sintetis: nama umum dengan tanggal lahir berbeda
+WL-0002,SANCTIONS_SYNTHETIC,Dewi Lestary,Dewi Lestari,1992-01-30,ID,ID,,Sintetis: ejaan berbeda dengan tanggal lahir sama
+WL-0003,PEP_SYNTHETIC,Siti Rahayu,,1962-12-11,ID,ID,Anggota dewan fiktif,Sintetis: nama sangat umum
+WL-0004,INTERNAL_WATCH,PT Maju Bersama Sejahtera,Maju Bersama,,ID,ID,,Sintetis: badan usaha dengan nama mirip
+WL-0005,SANCTIONS_SYNTHETIC,Agus Pratama Wijaya,Agus P. Wijaya,1969-04-18,ID,SG,,Sintetis
+WL-0006,PEP_SYNTHETIC,Hendra Kusuma,,1975-09-09,ID,ID,Kepala dinas fiktif,Sintetis
+WL-0007,SANCTIONS_SYNTHETIC,Rudi Hartono,,1980-02-27,ID,MY,,Sintetis
+WL-0008,INTERNAL_WATCH,Lina Marlina,,1988-07-15,ID,ID,,Sintetis
+WL-0009,PEP_SYNTHETIC,Bambang Suryadi,,1958-03-03,ID,ID,Mantan pejabat fiktif,Sintetis
+WL-0010,SANCTIONS_SYNTHETIC,Cahyo Nugroho,,1983-10-21,ID,HK,,Sintetis
+WL-0011,INTERNAL_WATCH,CV Sumber Rejeki Abadi,Sumber Rejeki,,ID,ID,,Sintetis: badan usaha
+WL-0012,PEP_SYNTHETIC,Yanti Susanti,,1970-05-05,ID,ID,Pejabat BUMN fiktif,Sintetis
+WL-0013,SANCTIONS_SYNTHETIC,Wahyu Prasetyo,,1991-11-30,ID,ID,,Sintetis
+WL-0014,PEP_SYNTHETIC,Eko Saputra,,1966-01-12,ID,ID,,Sintetis
+WL-0015,INTERNAL_WATCH,Fitri Handayani,,1994-08-08,ID,ID,,Sintetis
+WL-0016,SANCTIONS_SYNTHETIC,Joko Widodo Santoso,,1977-06-21,ID,ID,,Sintetis
+WL-0017,PEP_SYNTHETIC,Ratna Dewi Sari,,1972-02-02,ID,ID,,Sintetis
+WL-0018,INTERNAL_WATCH,Tono Gunawan,,1985-12-25,ID,ID,,Sintetis
+WL-0019,SANCTIONS_SYNTHETIC,Maya Anggraini,,1990-04-04,ID,TH,,Sintetis
+WL-0020,PEP_SYNTHETIC,Darmawan Halim,,1964-09-19,ID,ID,,Sintetis

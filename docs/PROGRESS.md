@@ -5,6 +5,45 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 9 December — screening, relationship graph and AI narrative (mentor feedback #2)
+
+The three domains the mentor listed as missing are built end to end, each with
+its guarantees in the database and its own test file. Entity 360 and the regulator
+report draft (from the earlier patch) are unchanged apart from one addition: an
+approved narrative now appears in the report draft.
+
+- **Screening (D6)** — versioned synthetic watchlist (a list without the synthetic
+  declaration is refused), a screening run that only creates `POTENTIAL_MATCH`
+  (database trigger), score and matched/differing attributes per result, coverage
+  that reconciles exactly (`in scope = screened + not screenable`), and a human
+  path: open → dismiss (names the discriminating attribute) or escalate →
+  confirm. Confirmation needs a different person, attached evidence and is blocked
+  by a check constraint otherwise. Submitting a case closure is refused while a
+  subject has an unresolved result (FR-805).
+- **Graph (D5, FR-402–404, 703)** — versioned projection (customer, account,
+  device, counterparty) with an atomic active pointer, low-specificity marking for
+  widely shared devices, descriptive signals, bounded deterministic traversal
+  (depth ≤ 3, ≤ 300 nodes, deeper requests refused with the cap named), staleness
+  banner, and capture as case evidence.
+- **AI narrative (D11)** — case-scoped input package stored verbatim, a template
+  provider that works offline and an optional OpenAI-compatible provider
+  (`NARRATIVE_LLM_*`), a grounding checker (amounts, dates, references, names,
+  citations, forbidden conclusions, screening vocabulary), approval blocked while
+  flags are open, edits stored beside the generated text, and an append-only AI
+  usage log that also records refusals, fallbacks and rejected drafts.
+
+**Not built, and why** — graph edge types SHARES_PHONE, SHARES_EMAIL,
+SHARES_ADDRESS and BENEFICIAL_OWNER_OF (the data model has no contact or ownership
+data; three of seven edge types exist); screening threshold change through
+maker-checker (FR-506, Should); the screening follow-up task queue (FR-504: a
+confirmed result with no case is flagged and audited, but there is no queue screen).
+
+**Decisions I took myself** — AS-35 a confirmation may rest only on evidence from a
+case that already involves the customer, since evidence here belongs to a case.
+AS-36 where the TRD would refuse a narrative for an unresolved screening result and
+the FRD (FT-05) generates it stating the gap, the FRD wins. AS-37 the AI usage log
+has no foreign keys, like the audit log, so demo resets cannot erase it.
+
 ## 4 December — local `.env` included in the project
 
 Track `config/local/.env` with public demo defaults and update the README to

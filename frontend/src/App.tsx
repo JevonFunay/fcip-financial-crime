@@ -12,6 +12,7 @@ import { LabPage } from "./pages/LabPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ModelFlagsPage } from "./pages/ModelFlagsPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { ScreeningDetailPage, ScreeningListPage } from "./pages/ScreeningPages";
 import { GuidePage } from "./pages/GuidePage";
 
 export default function App() {
@@ -27,6 +28,8 @@ export default function App() {
           <Route path="/cases/:id" element={<CaseDetailPage />} />
           <Route path="/entities" element={<EntitySearchPage />} />
           <Route path="/entities/:id" element={<EntityDetailPage />} />
+          <Route path="/screening" element={<ScreeningListPage />} />
+          <Route path="/screening/:id" element={<ScreeningDetailPage />} />
           <Route path="/model-flags" element={<ModelFlagsPage />} />
           <Route path="/lab" element={<LabPage />} />
           <Route path="/audit" element={<AuditPage />} />

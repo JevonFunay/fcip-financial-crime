@@ -14,7 +14,14 @@ export function errorMessage(error: unknown): string {
         "Not authenticated": "Silakan masuk terlebih dahulu untuk membuka ruang kerja.",
       };
       if (known[detail]) return known[detail];
+      if (detail.startsWith("SEGREGATION_OF_DUTIES_VIOLATION:")) return `Pemisahan tugas: ${detail.split(":").slice(1).join(":").trim()}`;
       return detail;
+    }
+    if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+      // Structured refusals (GUARD_NOT_MET, REFUSED) name every unmet condition at once.
+      const d = detail as { message?: string; gaps?: { message?: string }[]; unmet_conditions?: { message?: string }[] };
+      const parts = [d.message, ...(d.gaps ?? []).map((g) => g.message), ...(d.unmet_conditions ?? []).map((c) => c.message)].filter(Boolean);
+      if (parts.length) return parts.join(" ");
     }
     if (Array.isArray(detail)) {
       return detail

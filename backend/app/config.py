@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     # Must be an explicit list (no "*") because the refresh cookie is sent with credentials.
     cors_origins: str = "http://localhost:5173"
 
+    # Optional narrative provider (FR-906). Leave the endpoint empty to run fully offline: the
+    # deterministic template draft is then used and labelled as such. Any OpenAI-compatible
+    # chat-completions endpoint works; the key comes from the environment, never from code.
+    narrative_llm_endpoint: str = ""
+    narrative_llm_api_key: str = ""
+    narrative_llm_model: str = ""
+    narrative_llm_timeout_seconds: int = 30
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

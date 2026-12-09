@@ -31,6 +31,7 @@ from app.schemas.case import (
 from app.schemas.report import CaseReportDraft
 from app.services.audit import OBJECT_CASE, record_transition
 from app.services.case_report import build_case_report
+from app.services.screening import customers_for_case, unresolved_results
 
 router = APIRouter()
 
@@ -238,6 +239,19 @@ def submit_closure(
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"Cannot submit closure from state {case.status.value}",
+        )
+    # FR-805: a potential match on a subject must be resolved before closure is submitted.
+    unresolved = unresolved_results(db, customers_for_case(db, case_id))
+    if unresolved:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "code": "GUARD_NOT_MET",
+                "message": "Pemeriksaan belum dapat diajukan: ada hasil screening pada subjek yang belum diselesaikan.",
+                "unmet_conditions": [
+                    {"condition": "SCREENING_RESOLVED", "message": "Semua potential match pada subjek harus diselesaikan.", "unresolved": [str(r.id) for r in unresolved]}
+                ],
+            },
         )
     from_state = case.status
     case.status = CaseStatus.PENDING_CLOSURE

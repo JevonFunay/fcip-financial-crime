@@ -12,6 +12,7 @@ const navigation: { label: string; items: { path: string; label: string; icon: I
     { path: "/alerts", label: "Perlu ditinjau", icon: "eye" },
     { path: "/cases", label: "Pemeriksaan lanjutan", icon: "file" },
     { path: "/entities", label: "Profil pelanggan", icon: "search" },
+    { path: "/screening", label: "Daftar pantau", icon: "shield" },
     { path: "/model-flags", label: "Hasil otomatis", icon: "activity" },
   ] },
   { label: "Pengelolaan", items: [
@@ -29,6 +30,7 @@ function currentPage(path: string) {
   if (path.startsWith("/alerts/")) return "Detail peninjauan";
   if (path.startsWith("/cases/")) return "Pemeriksaan lanjutan";
   if (path.startsWith("/entities/")) return "Profil pelanggan";
+  if (path.startsWith("/screening/")) return "Pemeriksaan daftar pantau";
   if (path === "/guide") return "Panduan penggunaan";
   return navigation.flatMap((group) => group.items).find((item) => item.path === path)?.label ?? "Ruang kerja";
 }

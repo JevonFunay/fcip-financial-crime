@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router-dom";
 import { addNote, approveClosure, fetchCase, fetchEvidence, fetchReportDraft, rejectClosure, startCase, submitClosure } from "../api/cases";
 import { errorMessage } from "../api/errors";
 import { Icon } from "../components/Icon";
+import { NarrativePanel } from "../components/NarrativePanel";
 import { SignalNotice, SIGNAL_NOTICE } from "../components/Notices";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
@@ -83,6 +84,7 @@ export function CaseDetailPage() {
           </form>
         )}
       </section>
+      <NarrativePanel caseId={id} caseClosed={data.status === "CLOSED"} />
       <section className="card" aria-labelledby="case-report-heading">
         <div className="section-head"><div><h2 id="case-report-heading">Draf laporan regulator</h2><p className="muted">Disusun otomatis dari data berkas ini dengan templat tetap. Perlu ditinjau pejabat berwenang sebelum dipakai.</p></div>{!showDraft && <button type="button" onClick={() => setShowDraft(true)}>Tampilkan draf</button>}</div>
         {showDraft && draft.isLoading && <p role="status">Menyusun draf…</p>}

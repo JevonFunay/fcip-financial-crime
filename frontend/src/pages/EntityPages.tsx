@@ -4,7 +4,9 @@ import { Link, useParams } from "react-router-dom";
 
 import { fetchEntity, searchEntities } from "../api/entities";
 import { errorMessage } from "../api/errors";
+import { GraphPanel } from "../components/GraphPanel";
 import { Icon } from "../components/Icon";
+import { EntityScreening } from "./EntityScreening";
 import { StatusBadge } from "../components/StatusBadge";
 import { patternTitle } from "../explanations";
 import { formatAmount, formatDateTime } from "../format";
@@ -49,6 +51,8 @@ export function EntityDetailPage() {
         {data.alerts.length === 0 ? <div className="empty-state"><h3>Belum ada temuan</h3></div> : <ol className="review-finding-list">{data.alerts.map((alert) => <li key={alert.id}><article className="review-finding"><div className="review-finding-main"><div className="review-finding-meta"><StatusBadge status={alert.status} /><span>{formatDateTime(alert.created_at)}</span></div><Link className="review-finding-title" to={`/alerts/${alert.id}`}>{patternTitle(alert.pattern_code)}</Link></div></article></li>)}</ol>}
         {data.cases.length > 0 && <p className="review-caption">Pemeriksaan: {data.cases.map((item, index) => <span key={item.id}>{index > 0 && ", "}<Link to={`/cases/${item.id}`}>{item.case_number}</Link></span>)}</p>}
       </section>
+      <EntityScreening customerId={data.profile.id} />
+      <GraphPanel customerId={data.profile.id} cases={data.cases.map((item) => ({ id: item.id, case_number: item.case_number }))} />
       <section className="card"><div className="section-head"><div><h2>Transaksi terbaru</h2><p className="muted">Maksimal 20 transaksi terakhir.</p></div></div>
         <div className="table-scroll" tabIndex={0} role="region" aria-label="Transaksi terbaru"><table className="table"><thead><tr><th>Transaksi</th><th>Waktu</th><th className="num">Nominal</th><th>Arah</th><th>Kanal</th><th>Pihak lawan</th></tr></thead><tbody>{data.recent_transactions.map((t) => <tr key={t.id}><td><strong className="mono">{t.transaction_ref}</strong><div className="review-cell-sub">Rekening {t.account_number}</div></td><td>{formatDateTime(t.transaction_date)}</td><td className="num">{formatAmount(t.amount, t.currency)}</td><td>{t.direction === "DEBIT" ? "Keluar" : "Masuk"}</td><td>{t.channel}</td><td>{t.counterparty_ref ?? "Belum tersedia"}</td></tr>)}</tbody></table></div>
       </section>

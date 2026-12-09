@@ -17,6 +17,7 @@ from app.models.case import Case
 from app.models.customer import Customer
 from app.models.enums import CaseStatus, EvidenceType
 from app.models.evidence import Evidence
+from app.models.narrative import Narrative, NarrativeState
 from app.models.rule import RuleVersion
 from app.models.transaction import Transaction
 from app.models.user import User
@@ -128,8 +129,25 @@ def build_case_report(db: Session, case: Case) -> CaseReportDraft:
         detail = evidence.description or evidence.file_name
         lines.append(f"- {evidence.created_at:%d-%m-%Y} {email} · {label}: {detail}")
 
+    # Only a narrative a person approved may enter the report (AI-G07); unapproved drafts never appear here.
+    approved = db.scalar(
+        select(Narrative).where(
+            Narrative.case_id == case.id,
+            Narrative.state.in_((NarrativeState.APPROVED_INTO_CASE, NarrativeState.EDITED_AND_APPROVED)),
+        ).order_by(Narrative.decided_at.desc(), Narrative.id).limit(1)
+    )
+    next_section = 6
+    if approved is not None:
+        sections = approved.edited_sections if approved.edited_sections is not None else approved.generated_sections
+        label = "disusun dari templat tetap" if approved.provider == "TEMPLATE" else "disusun dengan bantuan AI"
+        lines += ["", f"{next_section}. Narasi pemeriksaan yang disetujui", f"- Narasi {label}, ditinjau dan disetujui pejabat berwenang."]
+        for section in sections:
+            lines.append(f"  {section['name']}")
+            lines += [f"  - {paragraph['text']}" for paragraph in section["paragraphs"]]
+        next_section += 1
+
     correlation = alerts[0][0].correlation_id if alerts else None
-    lines += ["", "6. Jejak audit"]
+    lines += ["", f"{next_section}. Jejak audit"]
     lines.append(f"- ID rangkaian aktivitas: {correlation}" if correlation else "- Tidak tersedia.")
 
     return CaseReportDraft(
