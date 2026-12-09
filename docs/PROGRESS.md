@@ -5,6 +5,55 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 10 December — UI layout repair & end-to-end polish for mentor feedback #2 and #3
+
+Fixes the narrow-column layout bugs reported on Entity 360 ("Temuan dan pemeriksaan")
+and Case Detail ("Catatan dan bukti pemeriksaan"), and polishes the full end-to-end
+investigation workflow (items #2 and #3 of §8.5) while keeping the V-TEKI navy/neutral
+theme and existing workspace layout unchanged.
+
+- **Layout repairs (Screenshots 1 & 2):** `.review-finding` is a 3-column grid
+  (`44px minmax(0,1fr) auto`), so single-child items on Entity 360 and Case Detail
+  were crushed into the 44 px icon column. Both surfaces now render full 3-column rows
+  with icons, full-width readable content, and action/type badges (plus a defensive
+  `:not(:has(.review-finding-icon))` CSS fallback, single-line status badges, spacing
+  on filter bars/notice icons, and proportional button widths on full-width cards).
+- **Entity 360, Graph & Screening (feedback #2):** Entity 360 adds alert expand/collapse
+  (first 10 shown, full list on click) and structured linked-case cards. Graph adds
+  `TRANSACTED_WITH` flow arrowheads, dense-ring label readability, clickable customer
+  node links, edge amount totals, auto-selected open case for evidence capture, and
+  exposes the build/refresh controls to `ROLE_ADMIN`/`ROLE_DATA_OPS`. Screening fixes
+  a latent `MIN_FREQUENCY_FOR_FLAG` `NameError` when zero customers exist, separates
+  dismiss/escalate/confirm rationale inputs, adds an explicit FR-501 synthetic
+  declaration checkbox on Admin CSV upload, pagination, audit trail link, and graceful
+  `ROLE_MANAGEMENT` handling.
+- **Complete case journey, Narrative & Report Draft (feedback #2 & #3):** Case Detail
+  adds a 4-step lifecycle progress bar, displays `assigned_to_email` and maker–checker
+  emails, surfaces subject Entity 360 links and live FR-805 screening status warnings,
+  provides an on-demand embedded relationship graph pre-targeted at the case, adds
+  file-evidence upload beside text notes, polishes Narrative review/reject controls,
+  and enriches the regulator report draft with maker–checker attribution and subject
+  screening status (approved FR-508 vocabulary). Overview, Alert Detail, Case Queue,
+  Audit Trail (all five new object types), and Guide are wired into the same flow.
+
+**Verification:** 170/170 focused backend API/unit checks across cases, entities,
+evidence, screening, graph, narrative, alerts, audit, RBAC, and health pass on an
+isolated private PostgreSQL 16 cluster (plus 17/18 in `test_auth.py`, where the single
+existing `samesite=strict` check reflects the untouched cross-origin `samesite=none`
+setting). Frontend `npm run test:explanations` (15/15) and `npm run build` pass.
+Isolated headless Chrome visual QA passes 11 desktop (1440 px) and mobile (375 px)
+checkpoints with zero runtime errors, zero horizontal overflow, and verified wide
+`.review-finding-main` columns (829–920 px desktop).
+
+**Decisions I took myself** — AS-38: keep V-TEKI palette/layout intact; show 10 recent
+alerts by default on Entity 360 with expand-all; load Case Detail graph on demand to
+avoid spurious `GRAPH_VIEWED` audit events; include subject screening status as
+sub-bullets under section 2 of the regulator report draft to preserve section numbering.
+**Ringkasan capstone** — Bug tampilan sempit pada Profil Pelanggan dan Catatan Kasus
+telah diperbaiki, serta seluruh alur end-to-end dari temuan, screening, graf relasi,
+Entity 360, bukti, narasi AI, keputusan empat mata, hingga draf laporan regulator dan
+jejak audit kini terhubung utuh tanpa mengubah tema dan tata letak website.
+
 ## 9 December — screening, relationship graph and AI narrative (mentor feedback #2)
 
 The three domains the mentor listed as missing are built end to end, each with

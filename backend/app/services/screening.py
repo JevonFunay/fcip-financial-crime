@@ -106,7 +106,7 @@ def active_version(db: Session) -> WatchlistVersion | None:
 def _frequency_cutoff(counts: Counter) -> int:
     ordered = sorted(counts.values())
     if not ordered:
-        return MIN_FREQUENCY_FOR_FLAG
+        return sm.MIN_FREQUENCY_FOR_FLAG
     index = min(len(ordered) - 1, int(len(ordered) * sm.HIGH_FREQUENCY_PERCENTILE / 100))
     return max(ordered[index], sm.MIN_FREQUENCY_FOR_FLAG)
 

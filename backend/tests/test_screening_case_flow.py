@@ -70,3 +70,12 @@ def test_a_dismissed_result_no_longer_blocks_the_case(client, auth_headers, case
     assert ok.status_code == 200 and ok.json()["state"] == "DISMISSED_NO_MATCH"
     submit = client.post(f"/cases/{case['id']}/submit-closure", headers=auth_headers(INV), json={"reason": "[TUTUP] Tidak ada tindakan lanjutan yang diperlukan."})
     assert submit.status_code == 200
+    draft = client.get(f"/cases/{case['id']}/report-draft", headers=auth_headers(INV)).json()
+    assert "DISMISSED_NO_MATCH" in draft["text"]
+
+
+def test_screening_run_with_no_customers_does_not_crash(client, auth_headers):
+    assert client.post("/screening/watchlists/sample", headers=auth_headers(ADMIN)).status_code == 201
+    res = client.post("/screening/runs", headers=auth_headers(UserRole.ROLE_ANALYST))
+    assert res.status_code == 201
+    assert res.json()["in_scope"] == 0 and res.json()["screened"] == 0

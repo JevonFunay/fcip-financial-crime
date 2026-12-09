@@ -34,6 +34,8 @@ class CaseSummary(BaseModel):
     status: CaseStatus
     opened_by_email: str
     assigned_to: uuid.UUID | None
+    assigned_to_email: str | None = None
+    closed_reason: str | None = None
     created_at: datetime
     updated_at: datetime
     alert_count: int
@@ -57,7 +59,9 @@ class CaseDetail(BaseModel):
     assigned_to_email: str | None
     closed_reason: str | None
     closure_submitted_by: uuid.UUID | None
+    closure_submitted_by_email: str | None = None
     closure_approved_by: uuid.UUID | None
+    closure_approved_by_email: str | None = None
     created_at: datetime
     updated_at: datetime
     alerts: list[AlertSummary]

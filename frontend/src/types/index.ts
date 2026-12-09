@@ -125,7 +125,13 @@ export type AuditObjectType =
   | "BATCH"
   | "DETECTION_RUN"
   | "AUDIT_EXPORT"
-  | "RULE_VERSION";
+  | "RULE_VERSION"
+  | "MODEL_VERSION"
+  | "WATCHLIST_VERSION"
+  | "SCREENING_RUN"
+  | "SCREENING_RESULT"
+  | "GRAPH"
+  | "NARRATIVE";
 
 export interface IngestionSummary {
   file_name: string;
@@ -354,7 +360,9 @@ export interface CaseDetail {
   assigned_to_email: string | null;
   closed_reason: string | null;
   closure_submitted_by: string | null;
+  closure_submitted_by_email?: string | null;
   closure_approved_by: string | null;
+  closure_approved_by_email?: string | null;
   created_at: string;
   updated_at: string;
   alerts: AlertSummary[];
@@ -366,6 +374,8 @@ export interface CaseSummary {
   status: CaseStatus;
   opened_by_email: string;
   assigned_to: string | null;
+  assigned_to_email?: string | null;
+  closed_reason?: string | null;
   created_at: string;
   updated_at: string;
   alert_count: number;

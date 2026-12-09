@@ -54,6 +54,20 @@ export async function addNote(caseId: string, text: string): Promise<EvidenceIte
   return data;
 }
 
+export async function uploadEvidenceFile(
+  caseId: string,
+  file: File,
+  evidenceType: "DOCUMENT" | "SCREENSHOT" | "OTHER",
+  description: string,
+): Promise<EvidenceItem> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const { data } = await apiClient.post<EvidenceItem>(`/cases/${caseId}/evidence`, form, {
+    params: { evidence_type: evidenceType, description: description.trim() || file.name },
+  });
+  return data;
+}
+
 export async function fetchReportDraft(caseId: string): Promise<CaseReportDraft> {
   const { data } = await apiClient.get<CaseReportDraft>(`/cases/${caseId}/report-draft`);
   return data;

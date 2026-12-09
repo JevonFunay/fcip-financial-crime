@@ -41,18 +41,22 @@ ALL_ROLES = tuple(UserRole)
 
 _opener = aliased(User, name="opener")
 _assignee = aliased(User, name="assignee")
+_submitter = aliased(User, name="submitter")
+_approver = aliased(User, name="approver")
 
 
 def _detail(db: Session, case_id: uuid.UUID) -> CaseDetail:
     row = db.execute(
-        select(Case, _opener.email, _assignee.email)
+        select(Case, _opener.email, _assignee.email, _submitter.email, _approver.email)
         .join(_opener, Case.opened_by == _opener.id)
         .outerjoin(_assignee, Case.assigned_to == _assignee.id)
+        .outerjoin(_submitter, Case.closure_submitted_by == _submitter.id)
+        .outerjoin(_approver, Case.closure_approved_by == _approver.id)
         .where(Case.id == case_id)
     ).one_or_none()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Case not found")
-    case, opened_by_email, assigned_to_email = row
+    case, opened_by_email, assigned_to_email, submitted_by_email, approved_by_email = row
 
     alert_rows = db.execute(
         select(Alert, Customer)
@@ -72,7 +76,9 @@ def _detail(db: Session, case_id: uuid.UUID) -> CaseDetail:
         assigned_to_email=assigned_to_email,
         closed_reason=case.closed_reason,
         closure_submitted_by=case.closure_submitted_by,
+        closure_submitted_by_email=submitted_by_email,
         closure_approved_by=case.closure_approved_by,
+        closure_approved_by_email=approved_by_email,
         created_at=case.created_at,
         updated_at=case.updated_at,
         alerts=alerts,
@@ -145,11 +151,12 @@ def list_cases(
 
     total = db.scalar(select(func.count()).select_from(Case).where(*conditions)) or 0
     rows = db.execute(
-        select(Case, _opener.email, func.count(Alert.id).label("alert_count"))
+        select(Case, _opener.email, _assignee.email, func.count(Alert.id).label("alert_count"))
         .join(_opener, Case.opened_by == _opener.id)
+        .outerjoin(_assignee, Case.assigned_to == _assignee.id)
         .outerjoin(Alert, Alert.case_id == Case.id)
         .where(*conditions)
-        .group_by(Case.id, _opener.email)
+        .group_by(Case.id, _opener.email, _assignee.email)
         .order_by(Case.created_at.desc(), Case.id)
         .limit(limit)
         .offset(offset)
@@ -161,11 +168,13 @@ def list_cases(
             status=case.status,
             opened_by_email=email,
             assigned_to=case.assigned_to,
+            assigned_to_email=assignee_email,
+            closed_reason=case.closed_reason,
             created_at=case.created_at,
             updated_at=case.updated_at,
             alert_count=alert_count,
         )
-        for case, email, alert_count in rows
+        for case, email, assignee_email, alert_count in rows
     ]
     return CaseListResponse(items=items, total=total, limit=limit, offset=offset)
 

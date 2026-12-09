@@ -13,7 +13,7 @@ export interface ScreeningCoverage {
   not_screenable_parties: { customer_id: string; customer_ref: string; full_name: string; reason: string }[];
 }
 export interface ScreeningDetail {
-  id: string; state: ScreeningState; party: ScreeningParty; list_version: number; algorithm_version: string; threshold_applied: string;
+  id: string; correlation_id?: string; state: ScreeningState; party: ScreeningParty; list_version: number; algorithm_version: string; threshold_applied: string;
   combined_score: string; name_score: string; secondary_score: string | null; matched_attributes: string[]; differing_attributes: string[];
   high_frequency_name_flag: boolean; reviewer_email: string | null; escalated_by_email: string | null; decided_by_email: string | null; confirmed_by_email: string | null;
   review_rationale: string | null; discriminating_attribute: string | null; confirmation_evidence_id: string | null; decided_at: string | null; created_at: string;

@@ -15,7 +15,8 @@ export async function requestNarrative(caseId: string): Promise<NarrativeDetail>
 }
 export const editNarrative = async (id: string, sections: NarrativeSection[]) => (await apiClient.put<NarrativeDetail>(`/narratives/${id}/edit`, { sections })).data;
 export const resolveFlag = async (id: string, flagId: string) => (await apiClient.post<NarrativeDetail>(`/narratives/${id}/flags/${flagId}/resolve`)).data;
-export const approveNarrative = async (id: string) => (await apiClient.post<NarrativeDetail>(`/narratives/${id}/approve`, {})).data;
+export const approveNarrative = async (id: string, rationale?: string) =>
+  (await apiClient.post<NarrativeDetail>(`/narratives/${id}/approve`, rationale?.trim() ? { rationale: rationale.trim() } : {})).data;
 export const rejectNarrative = async (id: string, rationale: string) => (await apiClient.post<NarrativeDetail>(`/narratives/${id}/reject`, { rationale })).data;
 export async function fetchUsageLog(caseId: string): Promise<{ items: UsageLogEntry[]; total: number }> {
   const { data } = await apiClient.get("/ai-usage-log", { params: { case_id: caseId } });

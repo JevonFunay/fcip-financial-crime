@@ -32,6 +32,7 @@ export function AlertDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ["alerts"] });
       void queryClient.invalidateQueries({ queryKey: ["overview"] });
       void queryClient.invalidateQueries({ queryKey: ["audit"] });
+      void queryClient.invalidateQueries({ queryKey: ["entity"] });
       setReason("");
     },
   });
@@ -41,6 +42,8 @@ export function AlertDetailPage() {
       queryClient.setQueryData(["case", created.id], created);
       void queryClient.invalidateQueries({ queryKey: ["alert", id] });
       void queryClient.invalidateQueries({ queryKey: ["alerts"] });
+      void queryClient.invalidateQueries({ queryKey: ["cases"] });
+      void queryClient.invalidateQueries({ queryKey: ["entity"] });
       void queryClient.invalidateQueries({ queryKey: ["overview"] });
       void queryClient.invalidateQueries({ queryKey: ["audit"] });
       navigate(`/cases/${created.id}`);
@@ -82,7 +85,7 @@ export function AlertDetailPage() {
             {explanation.limitations.map((text) => <p className="notice review-context-note" key={text}><Icon name="info" size={18} />{text}</p>)}
             <div className="review-guidance-box"><Icon name="search" size={21} /><div><h3>Apa yang perlu Anda periksa?</h3><p>{explanation.hint}</p></div></div>
             <SignalNotice text={alert.signal_notice} />
-            <div className="review-summary-meta"><span><Icon name="clock" size={15} />Temuan dibuat {formatDateTime(alert.created_at)}</span><Link to="/guide#istilah">Memahami istilah peninjauan<Icon name="arrow-right" size={15} /></Link></div>
+            <div className="review-summary-meta"><span><Icon name="clock" size={15} />Temuan dibuat {formatDateTime(alert.created_at)}</span><Link to={`/entities/${alert.customer_id}`}>Buka profil pelanggan (Entity 360)<Icon name="arrow-right" size={15} /></Link><Link to="/guide#istilah">Memahami istilah peninjauan<Icon name="arrow-right" size={15} /></Link></div>
             {(canDispose || canOpenCase) && <a className="btn-link secondary review-jump-action" href="#review-decision">Lanjut ke tindak lanjut<Icon name="arrow-right" size={16} /></a>}
           </section>
           {alert.pattern_code === "ML_SCORE" && modelPanel}

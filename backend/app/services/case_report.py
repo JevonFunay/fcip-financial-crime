@@ -19,6 +19,7 @@ from app.models.enums import CaseStatus, EvidenceType
 from app.models.evidence import Evidence
 from app.models.narrative import Narrative, NarrativeState
 from app.models.rule import RuleVersion
+from app.models.screening import ScreeningResult
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.report import CaseReportDraft
@@ -64,12 +65,30 @@ def build_case_report(db: Session, case: Case) -> CaseReportDraft:
     if outcome:
         lines.append(f"- Keputusan yang diajukan: {OUTCOME_LABELS[outcome]}")
         lines.append(f"- Dasar keputusan: {decision_text}")
+    elif case.closed_reason:
+        lines.append(f"- Dasar keputusan: {decision_text}")
     else:
         lines.append("- Keputusan: belum diajukan")
+    if case.closure_submitted_by:
+        maker_email = db.scalar(select(User.email).where(User.id == case.closure_submitted_by))
+        if maker_email:
+            lines.append(f"- Diajukan oleh (maker): {maker_email}")
+    if case.closure_approved_by:
+        checker_email = db.scalar(select(User.email).where(User.id == case.closure_approved_by))
+        if checker_email:
+            lines.append(f"- Disetujui oleh (checker): {checker_email}")
 
     customers = {}
     for _, customer, _ in alerts:
         customers[customer.id] = customer
+    screening_by_customer: dict[uuid.UUID, list[ScreeningResult]] = defaultdict(list)
+    if customers:
+        for res in db.scalars(
+            select(ScreeningResult)
+            .where(ScreeningResult.customer_id.in_(list(customers)))
+            .order_by(ScreeningResult.created_at, ScreeningResult.id)
+        ):
+            screening_by_customer[res.customer_id].append(res)
     lines += ["", "2. Subjek"]
     if not customers:
         lines.append("- Belum ada temuan yang terkait.")
@@ -78,6 +97,12 @@ def build_case_report(db: Session, case: Case) -> CaseReportDraft:
             f"- {customer.full_name} ({customer.customer_ref}), {customer.entity_type.value.lower()}"
             + (f", negara {customer.country}" if customer.country else "")
         )
+        for sr in screening_by_customer.get(customer.id, ()):
+            extra = f", pembeda: {sr.discriminating_attribute}" if sr.discriminating_attribute else ""
+            lines.append(
+                f"  · Screening daftar sintetis v{sr.list_version} ({sr.list_record_id}): "
+                f"{sr.state.value} (skor {sr.combined_score:.3f}{extra})"
+            )
 
     lines += ["", "3. Temuan yang diperiksa"]
     all_totals: dict[str, Decimal] = defaultdict(Decimal)

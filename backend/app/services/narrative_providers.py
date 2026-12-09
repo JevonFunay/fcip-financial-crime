@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from app.config import get_settings
 from app.services.narrative_package import SECTION_NAMES, ref
@@ -70,7 +71,7 @@ class TemplateProvider:
         for alert in package["alerts"]:
             summary = alert["transaction_summary"]
             if summary:
-                totals = ", ".join(f"{cur} {float(amount):,.2f}" for cur, amount in summary["totals"].items())
+                totals = ", ".join(f"{cur} {Decimal(amount):,.2f}" for cur, amount in summary["totals"].items())
                 first, last = summary["date_range"]
                 text = f"Pada alert {alert['pattern_code']} tercatat {summary['count']} transaksi dengan total {totals}, antara {first} dan {last}, melibatkan {summary['distinct_counterparties']} counterparty."
             else:

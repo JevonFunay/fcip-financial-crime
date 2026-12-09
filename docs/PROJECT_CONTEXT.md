@@ -2825,3 +2825,15 @@ origin are checked via rendered Compose configuration.
 demo template. Fresh Docker startup, account seeding and demo login pass after
 copying the file into the root of an isolated checkout. The current local app
 uses its existing ignored `.env`.
+
+
+**Investigation UI repair & end-to-end workflow polish (AS-38, 10 December 2026).**
+Preserves the V-TEKI navy/neutral palette, Bodoni Moda/Inter typography, and existing
+sidebar/card layout while fixing the 44 px `.review-finding` grid crush on Entity 360
+and Case Detail evidence lists and polishing Screening, Graph, Entity 360, AI Narrative,
+Regulator Report Draft, Case Queue/Detail, Audit Trail, and Guide into one connected
+end-to-end flow. Reversible choices: default Entity 360 alert view shows 10 newest
+findings with an expand-all toggle; Case Detail loads the embedded subject graph on
+explicit user toggle to avoid extra `GRAPH_VIEWED` audit events on initial open;
+regulator report draft lists subject screening states as sub-bullets under section 2
+(using approved FR-508 states) so existing numbered sections remain stable.

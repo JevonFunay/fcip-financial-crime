@@ -199,7 +199,7 @@ export function OverviewPage() {
       <section className="ops-summary-grid" aria-label="Ringkasan data saat ini">
         <Summary label="Transaksi tersimpan" value={data?.transactions} icon="wallet" text="Lolos pemeriksaan format data; belum berarti dinyatakan normal." />
         <Summary label="Pemeriksaan lanjutan" value={data?.alerts_escalated} icon="search" text="Temuan yang sudah diteruskan untuk diperiksa lebih lanjut." to="/alerts?status=ESCALATED" />
-        <Summary label="Kasus pemeriksaan" value={data?.cases} icon="file" text="Wadah untuk mengumpulkan temuan dan bukti terkait." />
+        <Summary label="Kasus pemeriksaan" value={data?.cases} icon="file" text="Wadah untuk mengumpulkan temuan dan bukti terkait." to="/cases" />
         <Summary label="Baris perlu diperbaiki" value={data?.quarantined} icon="alert" text="Belum dapat dipakai karena ada masalah pada isi atau format data." onClick={() => openWorkspace("quality")} />
       </section>
 
@@ -249,7 +249,7 @@ export function OverviewPage() {
                 <table className="table ops-transactions-table"><thead><tr><th>Transaksi</th><th>Pemilik rekening</th><th className="num">Nominal</th><th>Arah dana</th><th>Rincian</th></tr></thead>
                   <tbody>{transactions.data.items.map((row) => <tr key={row.id}>
                     <td><strong className="mono">{row.transaction_ref}</strong><div className="muted">{formatObservedDateTime(row.transaction_date, row.timestamp_precision ?? "day", row.source_timezone_known ?? false)}</div></td>
-                    <td><strong>{row.customer_name}</strong><div className="muted mono">{row.account_number}</div><div className="muted small">Referensi nasabah: {row.customer_ref}</div></td>
+                    <td><Link to={`/entities/${row.customer_id}`}><strong>{row.customer_name}</strong></Link><div className="muted mono">{row.account_number}</div><div className="muted small">Referensi nasabah: {row.customer_ref}</div></td>
                     <td className="num"><strong>{formatAmount(row.amount, row.currency)}</strong></td>
                     <td><span className={`badge ${row.direction === "CREDIT" ? "badge-green" : "badge-blue"}`}>{row.direction === "CREDIT" ? "Masuk" : "Keluar"}</span></td>
                     <td><details className="ops-inline-details"><summary>Lihat rincian</summary><dl className="ops-detail-list"><dt>Kanal pembayaran</dt><dd>{channelLabel(row.channel)}</dd><dt>Pihak lawan transaksi</dt><dd>{row.counterparty_ref ?? "Tidak dicantumkan dalam data"}</dd><dt>Kode arah dari sumber</dt><dd className="mono">{row.direction}</dd></dl></details></td>

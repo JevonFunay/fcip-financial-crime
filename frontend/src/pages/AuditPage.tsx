@@ -18,6 +18,11 @@ const PAGE_SIZE = 50;
 const OBJECT_TYPES = [
   "ALERT",
   "CASE",
+  "WATCHLIST_VERSION",
+  "SCREENING_RUN",
+  "SCREENING_RESULT",
+  "GRAPH",
+  "NARRATIVE",
   "BATCH",
   "DETECTION_RUN",
   "AUDIT_EXPORT",
@@ -190,7 +195,7 @@ export function AuditPage() {
         {audit.error && <div className="error" role="alert"><p>Riwayat belum dapat ditampilkan. {errorMessage(audit.error)}</p><button type="button" className="button-secondary" onClick={() => void audit.refetch()}>Coba lagi</button></div>}
         {audit.data && !audit.isPlaceholderData && audit.data.items.length === 0 && <div className="empty-state"><Icon name="history" size={30} /><h3>{activeFilters.length ? "Belum ada aktivitas yang sesuai" : "Belum ada aktivitas tercatat"}</h3><p>{activeFilters.length ? "Coba pilih jenis catatan lain atau hapus penyaring untuk melihat seluruh riwayat." : "Aktivitas akan muncul saat data ditambahkan dan pekerjaan pemeriksaan dilakukan."}</p>{activeFilters.length > 0 && <button type="button" className="button-secondary" onClick={resetFilters}>Lihat semua aktivitas</button>}</div>}
         {audit.data && !audit.isPlaceholderData && audit.data.items.length > 0 && <ol className="ops-activity-list">{audit.data.items.map((event) => <li key={event.id}>
-          <span className="ops-activity-marker" aria-hidden="true"><Icon name={event.object_type === "ALERT" ? "alert" : event.object_type === "CASE" ? "file" : event.object_type === "BATCH" ? "upload" : "history"} size={18} /></span>
+          <span className="ops-activity-marker" aria-hidden="true"><Icon name={event.object_type === "ALERT" ? "alert" : event.object_type === "CASE" || event.object_type === "NARRATIVE" ? "file" : event.object_type === "BATCH" ? "upload" : event.object_type === "SCREENING_RESULT" || event.object_type === "SCREENING_RUN" || event.object_type === "WATCHLIST_VERSION" ? "shield" : event.object_type === "GRAPH" ? "layers" : "history"} size={18} /></span>
           <article className="ops-activity-card">
             <div className="ops-activity-top"><span className="ops-eyebrow">{objectLabel(event.object_type)}</span><time dateTime={event.created_at}>{formatDateTime(event.created_at)}</time></div>
             <h3>{activityTitle(event)}</h3>
@@ -208,11 +213,55 @@ export function AuditPage() {
 }
 
 function objectLabel(value: string): string {
-  return ({ ALERT: "Temuan", CASE: "Kasus pemeriksaan", BATCH: "Unggahan data", DETECTION_RUN: "Pemeriksaan otomatis", AUDIT_EXPORT: "Unduhan riwayat", RULE_VERSION: "Aturan pemeriksaan", MODEL_VERSION: "Model pemeriksaan" } as Record<string, string>)[value] ?? value.replace(/_/g, " ");
+  return ({
+    ALERT: "Temuan",
+    CASE: "Kasus pemeriksaan",
+    WATCHLIST_VERSION: "Versi daftar pantau",
+    SCREENING_RUN: "Pemeriksaan daftar pantau",
+    SCREENING_RESULT: "Hasil daftar pantau",
+    GRAPH: "Graf relasi",
+    NARRATIVE: "Narasi pemeriksaan",
+    BATCH: "Unggahan data",
+    DETECTION_RUN: "Pemeriksaan otomatis",
+    AUDIT_EXPORT: "Unduhan riwayat",
+    RULE_VERSION: "Aturan pemeriksaan",
+    MODEL_VERSION: "Model pemeriksaan",
+  } as Record<string, string>)[value] ?? value.replace(/_/g, " ");
 }
 
 function stateLabel(value: string): string {
-  return ({ OPEN: "Menunggu ditinjau", DISPOSED: "Peninjauan diselesaikan", ESCALATED: "Diteruskan", IN_PROGRESS: "Sedang diperiksa", PENDING_CLOSURE: "Penutupan diajukan", CLOSED: "Ditutup", REOPENED: "Dibuka kembali", REFERRED: "Dirujuk", REGISTERED: "Terdaftar", COMPLETED: "Selesai diproses", NEEDS_REVIEW: "Perlu diperiksa", FAILED: "Gagal diproses", EXPORTED: "Sudah diunduh", DRAFT: "Draf", ACTIVE: "Diaktifkan", PENDING_APPROVAL: "Menunggu persetujuan", IN_SIMULATION: "Sedang diuji", SUSPENDED: "Dihentikan sementara", RETIRED: "Tidak digunakan lagi" } as Record<string, string>)[value] ?? value.replace(/_/g, " ");
+  return ({
+    OPEN: "Menunggu ditinjau",
+    DISPOSED: "Peninjauan diselesaikan",
+    ESCALATED: "Diteruskan",
+    IN_PROGRESS: "Sedang diperiksa",
+    PENDING_CLOSURE: "Penutupan diajukan",
+    CLOSED: "Ditutup",
+    REOPENED: "Dibuka kembali",
+    REFERRED: "Dirujuk",
+    REGISTERED: "Terdaftar",
+    COMPLETED: "Selesai diproses",
+    NEEDS_REVIEW: "Perlu diperiksa",
+    FAILED: "Gagal diproses",
+    EXPORTED: "Sudah diunduh",
+    DRAFT: "Draf",
+    ACTIVE: "Diaktifkan",
+    PENDING_APPROVAL: "Menunggu persetujuan",
+    IN_SIMULATION: "Sedang diuji",
+    SUSPENDED: "Dihentikan sementara",
+    RETIRED: "Tidak digunakan lagi",
+    POTENTIAL_MATCH: "Potential match",
+    UNDER_REVIEW: "Sedang ditinjau",
+    POSSIBLE_MATCH: "Possible match",
+    CONFIRMED_MATCH: "Confirmed match",
+    DISMISSED_NO_MATCH: "Dismissed (no match)",
+    VIEWED: "Dilihat",
+    UNDER_HUMAN_REVIEW: "Menunggu tinjauan manusia",
+    APPROVED_INTO_CASE: "Disetujui ke berkas",
+    EDITED_AND_APPROVED: "Disunting dan disetujui",
+    REJECTED_DISCARDED: "Ditolak",
+    REFUSED: "Ditolak (masukan belum lengkap)",
+  } as Record<string, string>)[value] ?? value.replace(/_/g, " ");
 }
 
 function roleLabel(value: string): string {
@@ -223,6 +272,29 @@ function activityTitle(event: AuditEvent): string {
   if (event.object_type === "BATCH") return ({ REGISTERED: "File transaksi didaftarkan", COMPLETED: "File transaksi selesai dibaca", NEEDS_REVIEW: "Hasil unggahan memerlukan pemeriksaan", FAILED: "Pemrosesan unggahan gagal" } as Record<string, string>)[event.to_state] ?? `Unggahan: ${stateLabel(event.to_state)}`;
   if (event.object_type === "DETECTION_RUN" && event.to_state === "COMPLETED") return "Pemeriksaan transaksi selesai";
   if (event.object_type === "AUDIT_EXPORT") return "Riwayat aktivitas diunduh";
+  if (event.object_type === "WATCHLIST_VERSION") return "Versi daftar pantau sintetis dimuat";
+  if (event.object_type === "SCREENING_RUN") return "Pemeriksaan daftar pantau selesai";
+  if (event.object_type === "SCREENING_RESULT") {
+    if (event.to_state === event.from_state) return "Tindak lanjut hasil daftar pantau dicatat";
+    return ({
+      POTENTIAL_MATCH: "Potential match baru dicatat",
+      UNDER_REVIEW: "Peninjauan hasil daftar pantau dimulai",
+      POSSIBLE_MATCH: "Hasil daftar pantau diteruskan sebagai Possible match",
+      CONFIRMED_MATCH: "Kecocokan daftar pantau dikonfirmasi",
+      DISMISSED_NO_MATCH: "Hasil daftar pantau dinyatakan tidak sama",
+    } as Record<string, string>)[event.to_state] ?? `Daftar pantau: ${stateLabel(event.to_state)}`;
+  }
+  if (event.object_type === "GRAPH") return event.to_state === "ACTIVE" ? "Graf relasi disegarkan" : "Graf relasi dibuka";
+  if (event.object_type === "NARRATIVE") {
+    if (event.to_state === event.from_state) return "Draf narasi pemeriksaan diperbarui";
+    return ({
+      UNDER_HUMAN_REVIEW: "Draf narasi pemeriksaan disusun",
+      APPROVED_INTO_CASE: "Narasi pemeriksaan disetujui",
+      EDITED_AND_APPROVED: "Narasi pemeriksaan disunting dan disetujui",
+      REJECTED_DISCARDED: "Draf narasi pemeriksaan ditolak",
+      REFUSED: "Permintaan narasi ditolak karena masukan belum lengkap",
+    } as Record<string, string>)[event.to_state] ?? `Narasi: ${stateLabel(event.to_state)}`;
+  }
   if (event.object_type === "ALERT") {
     if (event.to_state === event.from_state) return "Catatan temuan diperbarui";
     return ({ OPEN: "Temuan baru menunggu peninjauan", DISPOSED: "Peninjauan temuan diselesaikan", ESCALATED: "Temuan diteruskan untuk pemeriksaan lanjutan" } as Record<string, string>)[event.to_state] ?? `Temuan: ${stateLabel(event.to_state)}`;

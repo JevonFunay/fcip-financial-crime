@@ -342,3 +342,10 @@ def test_report_draft_after_an_approved_reporting_decision_is_ready_for_review(c
     assert "Setoran tunai berulang" in body["text"]
     assert "Pola setoran sama pada tiga hari berbeda" in body["text"]
     assert "Jumlah transaksi" in body["text"]
+    assert "Diajukan oleh (maker):" in body["text"]
+    assert "Disetujui oleh (checker):" in body["text"]
+
+    detail = client.get(f"/cases/{case['id']}", headers=auth_headers(UserRole.ROLE_AUDITOR)).json()
+    assert detail["closure_submitted_by_email"] is not None
+    assert detail["closure_approved_by_email"] is not None
+    assert detail["closure_submitted_by_email"] != detail["closure_approved_by_email"]

@@ -11,11 +11,17 @@
 .review-intro-strip p { color: var(--text-secondary); margin: 5px 0 0; max-width: 74ch; font-size: 14px; line-height: 1.7; }
 .review-queue-card { padding-bottom: 18px; }
 .review-status-filters { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.review-status-filters + .table-scroll { margin-top: 20px; }
+.badge.status-badge { white-space: nowrap; }
 .review-status-filters button { border-color: transparent; color: var(--muted); min-height: 42px; font-size: 12px; padding: 9px 15px; background: var(--surface-subtle); }
 .review-status-filters .is-selected { color: var(--primary); background: var(--primary-soft); border-color: var(--primary-border); }
 .review-finding-list { padding: 0; margin: 0; list-style: none; }
 .review-finding { display: grid; grid-template-columns: 44px minmax(0,1fr) auto; align-items: center; gap: 18px; padding: 25px 0; border-bottom: 1px solid var(--line); }
+.review-finding:not(:has(.review-finding-icon)) { grid-template-columns: minmax(0,1fr) auto; }
+.review-finding-evidence { align-items: start; }
+.review-finding-list > li:last-child > .review-finding { border-bottom: 0; padding-bottom: 6px; }
 .review-finding-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; color: var(--primary); background: var(--primary-soft); align-self: start; margin-top: 4px; }
+.review-finding-badge { align-self: start; margin-top: 4px; white-space: nowrap; }
 .review-finding-main { min-width: 0; }
 .review-finding-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 14px; margin-bottom: 7px; font-size: 13px; color: var(--text-secondary); }
 .review-finding-meta > span:first-child { font-weight: 650; }
@@ -73,7 +79,10 @@
 .review-choice small { display: block; font-size: 11px; font-weight: 400; line-height: 1.7; color: var(--text-secondary); margin-top: 5px; }
 .review-decision-card .stack > label { font-size: 12px; }
 .review-decision-card textarea { min-height: 120px; }
-.review-decision-card button[type=submit] { width: 100%; }
+.review-decision-card .stack > button, .review-decision-card form > button { align-self: flex-start; }
+.review-decision-column .review-decision-card button[type=submit],
+.review-decision-column .review-decision-card .stack > button,
+.review-decision-column .review-decision-card form > button { align-self: stretch; width: 100%; }
 .review-reason-guidance { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 10px; line-height: 1.6; margin-top: -7px; }
 .review-reason-guidance > span:last-child { flex-shrink: 0; }
 .review-read-only { color: var(--text-secondary); font-size: 13px; line-height: 1.8; }
@@ -175,9 +184,11 @@
   .review-status-filters { gap: 7px; }
   .review-status-filters button { flex: 1 1 calc(50% - 7px); padding: 10px 9px; font-size: 11px; min-height: 44px; }
   .review-finding { grid-template-columns: 35px minmax(0,1fr); gap: 13px; padding: 22px 0; }
+  .review-finding:not(:has(.review-finding-icon)) { grid-template-columns: minmax(0,1fr); }
   .review-finding-icon { width: 35px; height: 35px; border-radius: 10px; }
   .review-finding-title { font-size: 15px; }
-  .review-finding > .review-investigate { grid-column: 2; justify-self: start; min-height: 42px; }
+  .review-finding > .review-investigate, .review-finding > .review-finding-badge { grid-column: 2; justify-self: start; }
+  .review-finding > .review-investigate { min-height: 42px; }
   .review-finding-foot { font-size: 10px; }
   .review-pager { padding-top: 18px; }
   .review-pager-controls { width: 100%; }

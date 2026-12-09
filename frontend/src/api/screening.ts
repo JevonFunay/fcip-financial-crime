@@ -21,10 +21,10 @@ export async function loadSampleWatchlist(): Promise<WatchlistVersion> {
   const { data } = await apiClient.post<WatchlistVersion>("/screening/watchlists/sample");
   return data;
 }
-export async function uploadWatchlist(file: File, label: string): Promise<WatchlistVersion> {
+export async function uploadWatchlist(file: File, label: string, syntheticDeclaration = true): Promise<WatchlistVersion> {
   const body = new FormData();
   body.append("file", file);
-  body.append("synthetic_declaration", "true");
+  body.append("synthetic_declaration", syntheticDeclaration ? "true" : "false");
   if (label.trim()) body.append("label", label.trim());
   const { data } = await apiClient.post<WatchlistVersion>("/screening/watchlists", body);
   return data;
