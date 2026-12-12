@@ -18,6 +18,7 @@ import numpy as np
 from app.ml.behavioral.features import build_features
 from app.ml.lab.features import FEATURE_GROUPS
 from app.ml.lab.mapping import apply_mapping, read_table_bytes
+from app.ml.lab.preprocessing import transform_numeric
 from app.ml.lab.trainer import SEED, chronological_split, point, ranking, score, train_run
 
 VERSION = "transaction_context_comparison_v1"
@@ -127,7 +128,12 @@ def run(data: Path, mapping_path: Path, expected_sha256: str, out: Path, train_s
         for model in outcome.models:
             (out / f"{name}_{model.key}.txt").write_text(model.model_text)
         model = next(m for m in outcome.models if m.key == outcome.results["best_model"])
-        scores = score(model.key, model.model_text, matrix.loc[val, model.features])
+        val_matrix = transform_numeric(
+            matrix.loc[val, model.features],
+            outcome.results.get("preprocessing"),
+            impute_if_none=(model.key == "logistic_regression"),
+        )
+        scores = score(model.key, model.model_text, val_matrix)
         if scores.shape != y.shape or not np.isfinite(scores).all():
             raise ValueError("Validation scores must be finite and aligned")
         threshold = model.thresholds[model.default_index]

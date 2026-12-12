@@ -106,6 +106,11 @@ def feature_names(unit: Literal["AML", "FRAUD"] | str, vocabulary: dict | None =
                 names.extend(FEATURES)
         except ValueError as exc:
             raise FeatureInputError(str(exc)) from exc
+        if vocabulary.get("categorical_encoder") is not None:
+            from app.ml.lab.preprocessing import encoded_feature_names
+            for code in encoded_feature_names(vocabulary):
+                if code not in names:
+                    names.append(code)
     return names
 
 
@@ -334,5 +339,8 @@ def build_features(frame: pd.DataFrame, unit: Literal["AML", "FRAUD"] | str, voc
         context.index = f.transaction_ref
         for name in context:
             out[name] = out.transaction_ref.map(context[name])
+    if vocabulary.get("categorical_encoder") is not None:
+        from app.ml.lab.preprocessing import apply_categorical_encoder
+        out = apply_categorical_encoder(f, out, vocabulary["categorical_encoder"], unit=unit)
     out[names] = out[names].astype("float64").replace([np.inf, -np.inf], np.nan)
     return out[columns].sort_values(["account_number", "as_of", "transaction_ref"], kind="stable").reset_index(drop=True)

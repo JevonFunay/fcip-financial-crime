@@ -436,6 +436,136 @@
   width: 100%;
 }
 
+/* Fase 2: Preprocessing & Imbalanced Data panels */
+.lab-prep-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+}
+.lab-panel-box {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: var(--space-4);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.lab-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.lab-panel-head h3 {
+  margin: 0 0 4px;
+  font-size: var(--text-base);
+}
+.lab-panel-head p {
+  margin: 0;
+  line-height: 1.55;
+}
+.lab-panel-head > .badge {
+  flex-shrink: 0;
+}
+.lab-prep-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.lab-prep-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lab-prep-fields label small {
+  font-weight: 400;
+  line-height: 1.5;
+}
+.lab-imbalance-banner {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lab-imbalance-banner p {
+  margin: 0;
+  line-height: 1.55;
+}
+.lab-imbalance-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+.lab-radio-list {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.lab-radio-item {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  background: var(--panel);
+  cursor: pointer;
+  font-weight: 450;
+}
+.lab-radio-item.is-on {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.lab-radio-item input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.lab-radio-item strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  font-weight: 600;
+}
+.lab-radio-item small {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+.lab-rec-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+}
+.lab-train-actions {
+  margin-top: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.lab-run-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 var(--space-3);
+}
+
 /* step 4 */
 .lab-split {
   display: grid;
@@ -848,7 +978,11 @@
   .lab-dataset-grid,
   .lab-mapping-layout,
   .lab-config,
+  .lab-prep-grid,
   .lab-threshold-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-radio-list {
     grid-template-columns: minmax(0, 1fr);
   }
   .lab-stepper {

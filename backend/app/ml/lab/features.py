@@ -14,6 +14,11 @@ import pandas as pd
 
 from app.ml.behavioral.features import FEATURE_DEFINITIONS, FEATURE_SET_VERSION, build_features, feature_names, fit_vocabulary
 from app.ml.behavioral.transaction_context import DEFINITIONS as CONTEXT_DEFINITIONS, VERSION as CONTEXT_VERSION, VOCABULARY_KEY
+from app.ml.lab.preprocessing import (
+    CategoricalEncoding,
+    categorical_feature_definition,
+    fit_categorical_encoder,
+)
 
 UNIT = "FRAUD"
 
@@ -63,8 +68,13 @@ CONTEXT_GROUPS = {"urutan", "tujuan", "arus"}
 assert sorted(f for g in FEATURE_GROUPS for f in g["features"]) == sorted(feature_names(UNIT) + list(CONTEXT_DEFINITIONS))
 
 
-def definition(code: str) -> str:
-    return CONTEXT_DEFINITIONS.get(code, FEATURE_DEFINITIONS.get((UNIT, code), ""))
+def definition(code: str, vocabulary: dict | None = None) -> str:
+    return (
+        CONTEXT_DEFINITIONS.get(code)
+        or FEATURE_DEFINITIONS.get((UNIT, code))
+        or categorical_feature_definition(code, vocabulary)
+        or ""
+    )
 
 
 def selected_features(groups: list[str]) -> list[str]:
@@ -75,14 +85,25 @@ def selected_features(groups: list[str]) -> list[str]:
     return [f for g in FEATURE_GROUPS if g["key"] in chosen for f in g["features"]]
 
 
-def build_matrix(frame: pd.DataFrame, train_mask: np.ndarray, feature_groups: list[str] | None = None) -> tuple[pd.DataFrame, dict]:
+def build_matrix(
+    frame: pd.DataFrame,
+    train_mask: np.ndarray,
+    feature_groups: list[str] | None = None,
+    *,
+    categorical_encoding: CategoricalEncoding = "frequency",
+) -> tuple[pd.DataFrame, dict]:
     """All FRAUD features for every row of `frame`, in `frame`'s order, with the
-    vocabulary fitted on the training rows only."""
-    vocabulary = fit_vocabulary(frame.loc[train_mask])
+    vocabulary and optional categorical encoder fitted on the training rows only."""
+    train_frame = frame.loc[train_mask]
+    vocabulary = fit_vocabulary(train_frame)
     if CONTEXT_GROUPS.intersection(feature_groups or []):
         if "arus" in feature_groups and frame.attrs.get("direction_observed") is False:
             raise ValueError("Fitur dana masuk/keluar memerlukan kolom arah transaksi yang dipetakan, bukan arah default.")
         vocabulary[VOCABULARY_KEY] = CONTEXT_VERSION
+    include_channel = True if feature_groups is None else ("kanal" in feature_groups)
+    encoder = fit_categorical_encoder(train_frame, categorical_encoding, include_channel=include_channel)
+    if categorical_encoding == "one_hot" or encoder["feature_names"]:
+        vocabulary["categorical_encoder"] = encoder
     features = build_features(frame, UNIT, vocabulary)
     order = pd.Series(np.arange(len(frame)), index=frame.transaction_ref.to_numpy())
     features = features.set_index(order.loc[features.transaction_ref].to_numpy()).sort_index()

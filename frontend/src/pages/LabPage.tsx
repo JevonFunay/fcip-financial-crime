@@ -20,8 +20,11 @@ import { useAuth } from "../context/AuthContext";
 import { formatDateTime } from "../format";
 import { featureDisplayName, featureExplanation, patternTitle } from "../explanations";
 import type {
+  LabCategoricalEncoding,
   LabCurvePoint,
   LabDataset,
+  LabImbalanceDiagnosis,
+  LabImbalanceStrategy,
   LabMappingIn,
   LabModelResult,
   LabModelsResponse,
@@ -29,6 +32,7 @@ import type {
   LabRanking,
   LabRun,
   LabSavedModel,
+  LabScaler,
   LabStability,
 } from "../types/lab";
 import "../lab.css";
@@ -145,6 +149,30 @@ function stabilityBadgeClass(status: LabStability["status"] | undefined): string
   if (status === "OVERFIT_RISK") return "badge-red";
   return "";
 }
+
+function imbalanceBadgeClass(severity: LabImbalanceDiagnosis["severity"] | undefined): string {
+  if (severity === "BALANCED") return "badge-green";
+  if (severity === "MODERATE") return "badge-amber";
+  if (severity === "HIGH" || severity === "EXTREME") return "badge-red";
+  return "";
+}
+
+const ENCODING_LABELS: Record<string, string> = {
+  frequency: "Frequency Encoding",
+  one_hot: "One-Hot Encoding",
+};
+const SCALER_LABELS: Record<string, string> = {
+  standard: "StandardScaler",
+  robust: "RobustScaler",
+  minmax: "MinMaxScaler",
+  none: "Tanpa Scaling",
+};
+const IMBALANCE_LABELS: Record<string, string> = {
+  class_weight: "Class Weight",
+  smote: "SMOTE",
+  undersampling: "Undersampling",
+  none: "None",
+};
 
 function EvaluationGuide() {
   return <details className="lab-glossary">
@@ -645,13 +673,37 @@ function TrainingStep({
   const [groups, setGroups] = useState<string[]>(() => options.feature_groups.filter((g) => g.default).map((g) => g.key));
   const [models, setModels] = useState<string[]>(() => options.models.filter((m) => m.default).map((m) => m.key));
   const [trainShare, setTrainShare] = useState(dataset.evaluation?.train_share ?? 0.7);
+  const [categoricalEncoding, setCategoricalEncoding] = useState<LabCategoricalEncoding>(
+    () => (options.categorical_encodings?.find((x) => x.default)?.key as LabCategoricalEncoding) ?? "frequency",
+  );
+  const [scaler, setScaler] = useState<LabScaler>(
+    () => (options.scalers?.find((x) => x.default)?.key as LabScaler) ?? "standard",
+  );
+  const [imbalanceStrategy, setImbalanceStrategy] = useState<LabImbalanceStrategy>(
+    () =>
+      dataset.imbalance?.recommended_strategy ??
+      ((options.imbalance_strategies?.find((x) => x.default)?.key as LabImbalanceStrategy) ?? "class_weight"),
+  );
   const closed = ["REVEALED", "LEGACY_EXPOSED"].includes(dataset.evaluation?.state ?? "");
   const editable = canWrite && !closed;
   useEffect(() => {
     if (dataset.evaluation?.train_share != null) setTrainShare(dataset.evaluation.train_share);
   }, [dataset.id, dataset.evaluation?.train_share]);
+  useEffect(() => {
+    if (dataset.imbalance?.recommended_strategy) {
+      setImbalanceStrategy(dataset.imbalance.recommended_strategy);
+    }
+  }, [dataset.id, dataset.imbalance?.recommended_strategy]);
   const train = useMutation({
-    mutationFn: () => trainLabModels(dataset.id, { feature_groups: groups, models, train_share: trainShare }),
+    mutationFn: () =>
+      trainLabModels(dataset.id, {
+        feature_groups: groups,
+        models,
+        train_share: trainShare,
+        categorical_encoding: categoricalEncoding,
+        scaler,
+        imbalance_strategy: imbalanceStrategy,
+      }),
     onSuccess: (run) => {
       queryClient.setQueryData(["lab-run", run.id], run);
       void queryClient.invalidateQueries({ queryKey: ["lab-dataset", dataset.id] });
@@ -660,6 +712,31 @@ function TrainingStep({
     },
   });
   const rest = (1 - trainShare) / 2;
+  const encodingOptions = options.categorical_encodings?.length
+    ? options.categorical_encodings
+    : [
+        { key: "frequency", label: "Frequency Encoding", description: "Proporsi kemunculan kategori pada data Training.", default: true },
+        { key: "one_hot", label: "One-Hot Encoding", description: "Kolom biner 0/1 per kategori utama Training.", default: false },
+      ];
+  const scalerOptions = options.scalers?.length
+    ? options.scalers
+    : [
+        { key: "standard", label: "StandardScaler (Z-Score)", description: "Mean 0, standar deviasi 1 dari data Training.", default: true },
+        { key: "robust", label: "RobustScaler (Median & IQR)", description: "Median dan IQR dari Training; tahan outlier.", default: false },
+        { key: "minmax", label: "MinMaxScaler (0–1)", description: "Rentang 0 hingga 1 dari nilai Training.", default: false },
+        { key: "none", label: "Tanpa Scaling (None)", description: "Nilai numerik asli tanpa transformasi skala.", default: false },
+      ];
+  const imbalanceOptions = options.imbalance_strategies?.length
+    ? options.imbalance_strategies
+    : [
+        { key: "class_weight", label: "Class Weight (Balanced)", description: "Bobot penalti seimbang untuk kelas minoritas.", default: true },
+        { key: "smote", label: "SMOTE (Oversampling)", description: "Sintesis sampel minoritas berbasis k-NN di Training.", default: false },
+        { key: "undersampling", label: "Random Undersampling", description: "Kurangi sampel mayoritas di Training agar 1:1.", default: false },
+        { key: "none", label: "Tanpa Penanganan (None)", description: "Gunakan distribusi kelas asli (baseline).", default: false },
+      ];
+  const selectedEncoding = encodingOptions.find((o) => o.key === categoricalEncoding);
+  const selectedScaler = scalerOptions.find((o) => o.key === scaler);
+  const imbalance = dataset.imbalance;
 
   function toggle(list: string[], key: string, on: boolean): string[] {
     return on ? [...list, key] : list.filter((k) => k !== key);
@@ -731,22 +808,123 @@ function TrainingStep({
               Split kronologis (default 70/15/15): {pct(trainShare, 0)} data terlama untuk Training, {pct(rest, 0)} berikutnya untuk Validation (penyetelan threshold & seleksi model), dan {pct(rest, 0)} terbaru untuk Testing (cek stabilitas & overfitting).
             </small>
           </label>
-          {editable ? (
-            <button type="button" onClick={() => train.mutate()} disabled={train.isPending || !groups.length || !models.length}>
-              <Icon name="activity" size={16} />
-              {train.isPending ? "Mempelajari contoh..." : "Pelajari pola & bandingkan hasil"}
-            </button>
-          ) : (
-            <p className="muted">Pelatihan dilakukan oleh petugas data atau analis. Hasil uji akhir pada file ini harus belum dibuka; hasil lama yang sudah terlihat tidak dapat dianggap sebagai uji baru.</p>
+        </div>
+      </div>
+
+      <div className="lab-prep-grid">
+        <div className="lab-panel-box">
+          <div className="lab-panel-head">
+            <div>
+              <h3>Preprocessing (Encoding &amp; Scaling)</h3>
+              <p className="small muted">Di-fit hanya pada Training ({pct(trainShare, 0)}), lalu diterapkan identik ke Validation, Testing, dan Monitoring.</p>
+            </div>
+            <span className="badge badge-blue">Train-only fit</span>
+          </div>
+          <div className="lab-prep-fields">
+            <label>
+              Categorical Encoding
+              <select
+                value={categoricalEncoding}
+                disabled={!editable || train.isPending}
+                onChange={(event) => setCategoricalEncoding(event.target.value as LabCategoricalEncoding)}
+              >
+                {encodingOptions.map((opt) => (
+                  <option key={opt.key} value={opt.key}>{opt.label}</option>
+                ))}
+              </select>
+              {selectedEncoding && <small className="muted">{selectedEncoding.description}</small>}
+            </label>
+            <label>
+              Numeric Scaler
+              <select
+                value={scaler}
+                disabled={!editable || train.isPending}
+                onChange={(event) => setScaler(event.target.value as LabScaler)}
+              >
+                {scalerOptions.map((opt) => (
+                  <option key={opt.key} value={opt.key}>{opt.label}</option>
+                ))}
+              </select>
+              {selectedScaler && <small className="muted">{selectedScaler.description}</small>}
+            </label>
+          </div>
+          {imbalanceStrategy === "smote" && scaler === "none" && (
+            <p className="notice lab-note">
+              SMOTE menghitung jarak tetangga (k-NN); disarankan mengaktifkan <strong>StandardScaler</strong> atau <strong>RobustScaler</strong> agar fitur bernominal besar tidak mendominasi jarak.
+            </p>
           )}
-          {train.isPending && (
-            <div className="processing-state" role="status">
-              <span className="spinner" />
-              Mempelajari {num(dataset.validation?.usable_rows)} contoh dengan {models.length} pendekatan. Waktu proses bergantung pada ukuran data dan perangkat; tunggu hingga hasil tersedia.
+        </div>
+
+        <div className="lab-panel-box">
+          <div className="lab-panel-head">
+            <div>
+              <h3>Penanganan Imbalanced Data</h3>
+              <p className="small muted">Resampling hanya diterapkan ke Training ({pct(trainShare, 0)}) untuk model supervised; Validation &amp; Testing tetap distribusi asli.</p>
+            </div>
+            {imbalance && (
+              <span className={`badge ${imbalanceBadgeClass(imbalance.severity)}`}>
+                {imbalance.severity_label}
+              </span>
+            )}
+          </div>
+          {imbalance && (
+            <div className="lab-imbalance-banner" role="status">
+              <div className="lab-imbalance-stats">
+                <span>Rasio kelas: <strong className="mono">{imbalance.ratio_label}</strong></span>
+                <span>Positif: <strong>{num(imbalance.positives)}</strong> ({pct(imbalance.positive_rate, 2)})</span>
+                <span>Negatif: <strong>{num(imbalance.negatives)}</strong></span>
+              </div>
+              <p className="small muted">
+                <strong>Rekomendasi ({IMBALANCE_LABELS[imbalance.recommended_strategy] ?? imbalance.recommended_strategy}):</strong>{" "}
+                {imbalance.recommendation_reason}
+              </p>
             </div>
           )}
-          {train.error && <p className="error" role="alert">{errorMessage(train.error)}</p>}
+          <fieldset className="lab-radio-list">
+            <legend className="sr-only">Strategi imbalanced data</legend>
+            {imbalanceOptions.map((opt) => {
+              const checked = imbalanceStrategy === opt.key;
+              const isRec = imbalance?.recommended_strategy === opt.key;
+              return (
+                <label key={opt.key} className={`lab-radio-item ${checked ? "is-on" : ""}`}>
+                  <input
+                    type="radio"
+                    name={`imbalance-${dataset.id}`}
+                    value={opt.key}
+                    checked={checked}
+                    disabled={!editable || train.isPending}
+                    onChange={() => setImbalanceStrategy(opt.key as LabImbalanceStrategy)}
+                  />
+                  <span>
+                    <strong>
+                      {opt.label}
+                      {isRec && <span className="badge badge-blue lab-rec-badge">Disarankan</span>}
+                    </strong>
+                    <small>{opt.description}</small>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
         </div>
+      </div>
+
+      <div className="lab-train-actions">
+        {editable ? (
+          <button type="button" onClick={() => train.mutate()} disabled={train.isPending || !groups.length || !models.length}>
+            <Icon name="activity" size={16} />
+            {train.isPending ? "Mempelajari contoh..." : "Pelajari pola & bandingkan hasil"}
+          </button>
+        ) : (
+          <p className="muted">Pelatihan dilakukan oleh petugas data atau analis. Hasil uji akhir pada file ini harus belum dibuka; hasil lama yang sudah terlihat tidak dapat dianggap sebagai uji baru.</p>
+        )}
+        {train.isPending && (
+          <div className="processing-state" role="status">
+            <span className="spinner" />
+            Mempelajari {num(dataset.validation?.usable_rows)} contoh dengan {models.length} pendekatan ({ENCODING_LABELS[categoricalEncoding]} · {SCALER_LABELS[scaler]} · {IMBALANCE_LABELS[imbalanceStrategy]}). Tunggu hingga hasil tersedia.
+          </div>
+        )}
+        {train.error && <p className="error" role="alert">{errorMessage(train.error)}</p>}
       </div>
     </section>
   );
@@ -941,6 +1119,28 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
         {evaluation?.state === "LEGACY_EXPOSED" && <p className="notice lab-note">Percobaan lama ini sudah menampilkan hasil uji. Hasilnya tetap dapat dibaca sebagai riwayat.</p>}
         {evaluation?.state === "REVEALED" && <p className="notice lab-note">Pilihan akhir untuk file ini sudah dikunci sebagai rancangan model. Hasil perbandingan tetap dapat dibaca.</p>}
         <EvaluationGuide />
+        {(results.preprocessing || results.imbalance) && (
+          <div className="lab-run-pills" aria-label="Konfigurasi preprocessing dan imbalanced data">
+            {results.preprocessing && (
+              <>
+                <span className="badge badge-blue">
+                  Encoding: {ENCODING_LABELS[results.preprocessing.categorical_encoding] ?? results.preprocessing.categorical_encoding}
+                </span>
+                <span className="badge badge-blue">
+                  Scaler: {SCALER_LABELS[results.preprocessing.scaler] ?? results.preprocessing.scaler}
+                </span>
+              </>
+            )}
+            {results.imbalance && (
+              <span className={`badge ${imbalanceBadgeClass(results.imbalance.severity)}`}>
+                Imbalance: {IMBALANCE_LABELS[results.imbalance.strategy] ?? results.imbalance.strategy}
+                {results.imbalance.train_after.rows !== results.imbalance.train_before.rows && (
+                  <> ({num(results.imbalance.train_before.rows)} → {num(results.imbalance.train_after.rows)} baris Training)</>
+                )}
+              </span>
+            )}
+          </div>
+        )}
         <div className="lab-split">
           {(["train", "validation", "test"] as const).map((part) => (
             <div key={part} className="lab-split-part">

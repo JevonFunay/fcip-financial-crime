@@ -1,6 +1,29 @@
 // Model lab (framework prototype): mirrors backend/app/schemas/lab.py.
 
 export type LabModelKind = "supervised" | "unsupervised";
+export type LabCategoricalEncoding = "frequency" | "one_hot";
+export type LabScaler = "standard" | "robust" | "minmax" | "none";
+export type LabImbalanceStrategy = "none" | "class_weight" | "smote" | "undersampling";
+
+export interface LabOptionSpec {
+  key: string;
+  label: string;
+  description: string;
+  default: boolean;
+}
+
+export interface LabImbalanceDiagnosis {
+  positives: number;
+  negatives: number;
+  total: number;
+  positive_rate: number;
+  imbalance_ratio: number | null;
+  ratio_label: string;
+  severity: "BALANCED" | "MODERATE" | "HIGH" | "EXTREME";
+  severity_label: string;
+  recommended_strategy: LabImbalanceStrategy;
+  recommendation_reason: string;
+}
 
 export interface LabFieldSpec {
   key: string;
@@ -29,6 +52,9 @@ export interface LabOptions {
   fields: LabFieldSpec[];
   feature_groups: LabFeatureGroup[];
   models: LabModelSpec[];
+  categorical_encodings?: LabOptionSpec[];
+  scalers?: LabOptionSpec[];
+  imbalance_strategies?: LabOptionSpec[];
   max_upload_bytes: number;
   min_per_class: number;
   synthetic_notice: string;
@@ -121,12 +147,45 @@ export interface LabDataset {
   created_at: string;
   runs: LabRunSummary[];
   evaluation: LabEvaluation;
+  imbalance?: LabImbalanceDiagnosis | null;
 }
 
 export interface LabRunIn {
   feature_groups: string[];
   models: string[];
   train_share: number;
+  categorical_encoding?: LabCategoricalEncoding;
+  scaler?: LabScaler;
+  imbalance_strategy?: LabImbalanceStrategy;
+}
+
+export interface LabRunPreprocessing {
+  version: string;
+  categorical_encoding: LabCategoricalEncoding;
+  scaler: LabScaler;
+  features: string[];
+  encoded_categorical_features?: string[];
+  fit_scope?: string;
+}
+
+export interface LabClassSnapshot {
+  rows: number;
+  positives: number;
+  negatives: number;
+  positive_rate: number;
+  imbalance_ratio: number | null;
+}
+
+export interface LabRunImbalance {
+  strategy: LabImbalanceStrategy;
+  applied_to?: string;
+  train_before: LabClassSnapshot;
+  train_after: LabClassSnapshot;
+  severity: "BALANCED" | "MODERATE" | "HIGH" | "EXTREME";
+  severity_label: string;
+  recommended_strategy: LabImbalanceStrategy;
+  recommendation_reason: string;
+  note: string;
 }
 
 export interface LabCurvePoint {
@@ -204,6 +263,8 @@ export interface LabRunResults {
     definitions: Record<string, string>;
     feature_seconds: number;
   };
+  preprocessing?: LabRunPreprocessing | null;
+  imbalance?: LabRunImbalance | null;
   models: LabModelResult[];
   positive_category_coverage?: {
     train?: Record<string, number>;
@@ -274,6 +335,8 @@ export interface LabModelVersion {
   validation_ranking?: LabRanking;
   test_ranking?: LabRanking;
   test_at_threshold?: Partial<LabCurvePoint>;
+  preprocessing?: LabRunPreprocessing | null;
+  imbalance?: LabRunImbalance | null;
   created_by_email: string | null;
   submitted_by_email: string | null;
   approved_by_email: string | null;

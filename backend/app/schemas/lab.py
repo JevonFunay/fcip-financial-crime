@@ -30,10 +30,20 @@ class LabModelSpec(BaseModel):
     default: bool
 
 
+class LabOptionSpec(BaseModel):
+    key: str
+    label: str
+    description: str
+    default: bool
+
+
 class LabOptions(BaseModel):
     fields: list[LabFieldSpec]
     feature_groups: list[LabFeatureGroup]
     models: list[LabModelSpec]
+    categorical_encodings: list[LabOptionSpec] = []
+    scalers: list[LabOptionSpec] = []
+    imbalance_strategies: list[LabOptionSpec] = []
     max_upload_bytes: int
     min_per_class: int
     synthetic_notice: str
@@ -85,12 +95,16 @@ class LabDatasetOut(BaseModel):
     created_at: datetime
     runs: list[LabRunSummary] = []
     evaluation: dict = {}
+    imbalance: dict | None = None
 
 
 class LabRunIn(BaseModel):
     feature_groups: list[str] = Field(min_length=1)
     models: list[str] = Field(min_length=1)
     train_share: float = Field(0.7, ge=0.5, le=0.8)
+    categorical_encoding: Literal["frequency", "one_hot"] = "frequency"
+    scaler: Literal["standard", "robust", "minmax", "none"] = "standard"
+    imbalance_strategy: Literal["none", "class_weight", "smote", "undersampling"] = "class_weight"
 
 
 class LabCurvePointOut(BaseModel):
@@ -190,6 +204,8 @@ class LabModelVersionOut(BaseModel):
     validation_ranking: dict = Field(default_factory=dict)
     test_ranking: dict = Field(default_factory=dict)
     test_at_threshold: dict = Field(default_factory=dict)
+    preprocessing: dict | None = None
+    imbalance: dict | None = None
     created_by_email: str | None
     submitted_by_email: str | None
     approved_by_email: str | None

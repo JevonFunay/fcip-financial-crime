@@ -22,6 +22,12 @@ from app.core.rbac import require_role
 from app.database import get_db
 from app.ml.lab.features import FEATURE_GROUPS
 from app.ml.lab.mapping import FIELDS, MIN_PER_CLASS, LabDataError
+from app.ml.lab.preprocessing import (
+    CATEGORICAL_ENCODINGS,
+    IMBALANCE_STRATEGIES,
+    SCALERS,
+    diagnose_imbalance,
+)
 from app.ml.lab.trainer import EVALUATION_PROTOCOL, MODELS, LabTrainingError
 from app.models.enums import UserRole
 from app.models.lab import LabDataset, LabRun
@@ -40,6 +46,7 @@ from app.schemas.lab import (
     LabModelsOut,
     LabModelVersionOut,
     LabMonitorOut,
+    LabOptionSpec,
     LabOptions,
     LabReasonIn,
     LabRunIn,
@@ -64,6 +71,9 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 def _dataset_out(db: Session, dataset: LabDataset) -> LabDatasetOut:
     email = db.scalar(select(User.email).where(User.id == dataset.uploaded_by)) if dataset.uploaded_by else None
     runs = db.scalars(select(LabRun).where(LabRun.dataset_id == dataset.id).order_by(LabRun.created_at.desc())).all()
+    imbalance = None
+    if isinstance(dataset.validation, dict) and "positives" in dataset.validation and "negatives" in dataset.validation:
+        imbalance = diagnose_imbalance(dataset.validation["positives"], dataset.validation["negatives"])
     return LabDatasetOut(
         id=dataset.id, name=dataset.name, file_name=dataset.file_name, file_sha256=dataset.file_sha256,
         file_size_bytes=dataset.file_size_bytes, file_format=dataset.file_format, row_count=dataset.row_count,
@@ -71,6 +81,7 @@ def _dataset_out(db: Session, dataset: LabDataset) -> LabDatasetOut:
         preview=dataset.preview, suggestion=dataset.suggestion, mapping=dataset.mapping,
         validation=dataset.validation, status=dataset.status, uploaded_by_email=email,
         created_at=dataset.created_at, evaluation=lab_service.evaluation_state(db, dataset),
+        imbalance=imbalance,
         runs=[LabRunSummary(id=r.id, created_at=r.created_at, seconds=r.seconds,
                             best_model=r.results.get("best_model"), models=r.config.get("models", [])) for r in runs],
     )
@@ -111,6 +122,9 @@ def options() -> LabOptions:
                                         default=g["default"], features=list(g["features"])) for g in FEATURE_GROUPS],
         models=[LabModelSpec(key=k, name=m["name"], kind=m["kind"], description=m["description"], default=m["default"])
                 for k, m in MODELS.items()],
+        categorical_encodings=[LabOptionSpec(**item) for item in CATEGORICAL_ENCODINGS],
+        scalers=[LabOptionSpec(**item) for item in SCALERS],
+        imbalance_strategies=[LabOptionSpec(**item) for item in IMBALANCE_STRATEGIES],
         max_upload_bytes=MAX_UPLOAD_BYTES, min_per_class=MIN_PER_CLASS, synthetic_notice=SYNTHETIC_NOTICE,
     )
 
@@ -266,6 +280,8 @@ def _version_out(db: Session, version: ModelVersion, emails: dict, names: dict) 
         test_ranking={"average_precision": test_at.get("average_precision", test_card.get("average_precision")),
                       "roc_auc": test_at.get("roc_auc", test_card.get("roc_auc"))},
         test_at_threshold=test_at,
+        preprocessing=card.get("preprocessing"),
+        imbalance=card.get("imbalance"),
         created_by_email=emails.get(version.created_by), submitted_by_email=emails.get(version.submitted_by),
         approved_by_email=emails.get(version.approved_by), approved_at=version.approved_at,
         superseded_by_version=successor.version if successor else None, created_at=version.created_at,

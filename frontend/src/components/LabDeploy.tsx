@@ -199,6 +199,15 @@ function VersionCard({
           <dt>Batas penandaan</dt>
           <dd className="mono">{score(version.threshold)}</dd>
         </div>
+        {(version.preprocessing || version.imbalance) && (
+          <div>
+            <dt>Preprocessing &amp; Imbalance</dt>
+            <dd>
+              {version.preprocessing ? `${version.preprocessing.categorical_encoding} · ${version.preprocessing.scaler}` : "default"}
+              {version.imbalance ? ` · ${version.imbalance.strategy}` : ""}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Validation (15%)</dt>
           <dd className="lab-version-metrics">

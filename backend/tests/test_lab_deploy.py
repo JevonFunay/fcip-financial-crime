@@ -117,7 +117,8 @@ def test_every_lab_model_explains_each_score() -> None:
     X, _ = build_matrix(mapped.frame, np.ones(len(mapped.frame), dtype=bool), ALL_GROUPS)
     sample = X.iloc[:6]
     for model in outcome.models:
-        predictor = load_predictor(model.artefact_type, model.model_text, model.features)
+        predictor = load_predictor(model.artefact_type, model.model_text, model.features,
+                                   preprocessing=model.preprocessing)
         explanations = predictor.explain(sample, top_n=len(model.features))
         assert len(explanations) == len(sample)
         for row in explanations:
@@ -131,12 +132,16 @@ def test_every_lab_model_explains_each_score() -> None:
             scores = predictor.scores(sample)
             for score, row in zip(scores, explanations):
                 total = intercept + sum(c["contribution"] for c in row)
-                assert total == pytest.approx(np.log(score / (1 - score)), abs=0.01)
+                assert 1.0 / (1.0 + np.exp(-np.clip(total, -500.0, 500.0))) == pytest.approx(score, abs=1e-3)
+                if 1e-12 < score < 1.0 - 1e-12:
+                    assert total == pytest.approx(np.log(score / (1 - score)), abs=0.01)
         if model.key == "lightgbm":
             import lightgbm as lgb
+            from app.ml.lab.preprocessing import transform_numeric
 
             booster = lgb.Booster(model_str=model.model_text)
-            raw_contrib = booster.predict(sample[booster.feature_name()], pred_contrib=True)[:, :-1]
+            transformed = transform_numeric(sample, model.preprocessing)
+            raw_contrib = booster.predict(transformed[booster.feature_name()], pred_contrib=True)[:, :-1]
             strongest = booster.feature_name()[int(np.argmax(np.abs(raw_contrib[0])))]
             assert explanations[0][0]["feature"] == strongest
 

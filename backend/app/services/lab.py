@@ -142,7 +142,7 @@ def _protocol(db: Session, checksum: str, *, lock: bool = False) -> LabEvaluatio
 
 def _code_hashes() -> dict:
     app = Path(__file__).resolve().parents[1]
-    names = ("ml/lab/trainer.py", "ml/lab/features.py", "ml/lab/mapping.py",
+    names = ("ml/lab/trainer.py", "ml/lab/features.py", "ml/lab/mapping.py", "ml/lab/preprocessing.py",
              "ml/behavioral/features.py", "ml/behavioral/transaction_context.py", "ml/behavioral/model.py", "ml/behavioral/standardize.py",
              "services/tabular.py", "services/lab.py")
     return {name: _sha256((app / name).read_bytes()) for name in names}
@@ -257,8 +257,17 @@ def train(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> Lab
         db.add(protocol)
         db.flush()
     code_hashes = _code_hashes()
-    outcome = train_run(mapped.frame, mapped.labels, mapped.categories, feature_groups=config["feature_groups"],
-                        model_keys=config["models"], train_share=config["train_share"])
+    outcome = train_run(
+        mapped.frame,
+        mapped.labels,
+        mapped.categories,
+        feature_groups=config["feature_groups"],
+        model_keys=config["models"],
+        train_share=config["train_share"],
+        categorical_encoding=config.get("categorical_encoding", "frequency"),
+        scaler=config.get("scaler", "standard"),
+        imbalance_strategy=config.get("imbalance_strategy", "class_weight"),
+    )
     if code_hashes != _code_hashes():
         raise LabConflict("Kode preprocessing berubah selama pelatihan; jalankan ulang dengan versi tetap.")
     parts = chronological_split(mapped.frame, config["train_share"])
@@ -315,7 +324,11 @@ def _selected_final(db: Session, run: LabRun, candidate: LabModel, dataset: LabD
     order = pd.Series(np.arange(len(mapped.frame)), index=mapped.frame.transaction_ref)
     features = features.set_index(order.loc[features.transaction_ref].to_numpy()).sort_index()
     mask = parts == "test"
-    values = np.asarray(score(candidate.model_key, candidate.model_text, features.loc[mask, candidate.features]))
+    preprocessing = candidate.vocabulary.get("preprocessing") if isinstance(candidate.vocabulary, dict) else None
+    values = np.asarray(
+        score(candidate.model_key, candidate.model_text, features.loc[mask, candidate.features],
+              preprocessing=preprocessing)
+    )
     if values.shape != (int(mask.sum()),) or not np.isfinite(values).all():
         raise LabConflict("Skor final tidak finite atau tidak sejajar dengan observasi.")
     truth = mapped.labels[mask]
@@ -387,8 +400,13 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
         },
         "feature_set": {
             "version": LAB_FEATURE_SET_VERSION, "features": candidate.features,
-            "definitions": {f: definition(f) for f in candidate.features}, "vocabulary": candidate.vocabulary,
+            "definitions": {f: definition(f, candidate.vocabulary) for f in candidate.features},
+            "vocabulary": candidate.vocabulary,
         },
+        "preprocessing": (deepcopy(candidate.vocabulary.get("preprocessing"))
+                          if isinstance(candidate.vocabulary, dict) and candidate.vocabulary.get("preprocessing") is not None
+                          else None),
+        "imbalance": deepcopy(run.results.get("imbalance")) if run.results.get("imbalance") is not None else None,
         "training_data": {
             "source": "model_lab", "profile": f"Lab · {dataset.name}", "seed": SEED, "generator_version": "model lab",
             "dataset_id": str(dataset.id), "dataset_name": dataset.name, "file_name": dataset.file_name,

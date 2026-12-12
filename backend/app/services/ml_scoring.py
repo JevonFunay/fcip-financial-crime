@@ -165,7 +165,9 @@ def active_models(db: Session) -> dict[str, LoadedModel]:
             from app.ml.behavioral.model import load_model
             predictor = load_model(version.model_text)
         elif is_lab_artefact(version.artefact_type):
-            predictor = load_lab_predictor(version.artefact_type, version.model_text, features)
+            card = version.model_card
+            preprocessing = card.get("preprocessing") or card.get("feature_set", {}).get("vocabulary", {}).get("preprocessing")
+            predictor = load_lab_predictor(version.artefact_type, version.model_text, features, preprocessing=preprocessing)
         else:
             import lightgbm as lgb
             predictor = lgb.Booster(model_str=version.model_text)

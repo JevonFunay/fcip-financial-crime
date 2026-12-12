@@ -30,6 +30,17 @@ import pandas as pd
 
 from app.ml.behavioral.model import fit_model, predict_model
 from app.ml.lab.features import build_matrix, definition, selected_features
+from app.ml.lab.preprocessing import (
+    CATEGORICAL_ENCODING_KEYS,
+    IMBALANCE_STRATEGY_KEYS,
+    SCALER_KEYS,
+    CategoricalEncoding,
+    ImbalanceStrategy,
+    ScalerKind,
+    fit_preprocessing,
+    resample_training,
+    transform_numeric,
+)
 
 SEED = 20261026
 MODELS: dict[str, dict] = {
@@ -50,6 +61,7 @@ MODELS: dict[str, dict] = {
     },
 }
 LOGISTIC_FORMAT = "fcip_lab_logistic_json_v1"
+LOGISTIC_FORMAT_V2 = "fcip_lab_logistic_json_v2"
 LIGHTGBM_PARAMS = {
     "objective": "binary", "learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 40,
     "feature_fraction": 0.9, "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 1.0,
@@ -73,6 +85,7 @@ class TrainedModel:
     thresholds: list[float]
     test_curve: list[dict]
     default_index: int
+    preprocessing: dict | None = None
 
 
 @dataclass
@@ -139,42 +152,97 @@ def _signed_log(a: np.ndarray) -> np.ndarray:
     return np.sign(a) * np.log1p(np.abs(a))
 
 
-def train_logistic(X: pd.DataFrame, y: np.ndarray, seed: int = SEED) -> str:
+def train_logistic(
+    X: pd.DataFrame,
+    y: np.ndarray,
+    seed: int = SEED,
+    *,
+    class_weight: str | None = "balanced",
+    pre_scaled: bool = False,
+    medians: list[float] | None = None,
+) -> str:
     from sklearn.linear_model import LogisticRegression
 
     array = X.to_numpy(dtype=float)
-    medians = np.array([float(np.nanmedian(c)) if np.isfinite(c).any() else 0.0 for c in array.T])
-    t = _signed_log(np.where(np.isnan(array), medians, array))
+    if pre_scaled:
+        med = (
+            np.asarray(medians, dtype=float)
+            if medians is not None
+            else np.array([float(np.nanmedian(c)) if np.isfinite(c).any() else 0.0 for c in array.T])
+        )
+        design = np.where(np.isnan(array), med, array)
+        means = np.zeros(array.shape[1], dtype=float)
+        scales = np.ones(array.shape[1], dtype=float)
+        fitted = LogisticRegression(C=1.0, class_weight=class_weight, max_iter=3000, random_state=seed)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Unknown solver options")
+            fitted.fit(design, y)
+        payload = {
+            "format": LOGISTIC_FORMAT_V2,
+            "pre_scaled": True,
+            "features": list(X.columns),
+            "medians": med.tolist(),
+            "means": means.tolist(),
+            "scales": scales.tolist(),
+            "coef": fitted.coef_[0].tolist(),
+            "intercept": float(fitted.intercept_[0]),
+            "preprocessing": "centralized lab preprocessing (train-only fit)",
+            "class_weight": class_weight,
+            "C": 1.0,
+            "seed": seed,
+        }
+        return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+    med = np.array([float(np.nanmedian(c)) if np.isfinite(c).any() else 0.0 for c in array.T])
+    t = _signed_log(np.where(np.isnan(array), med, array))
     means, scales = t.mean(axis=0), t.std(axis=0)
     scales[scales == 0] = 1.0
-    fitted = LogisticRegression(C=1.0, class_weight="balanced", max_iter=3000, random_state=seed)
+    fitted = LogisticRegression(C=1.0, class_weight=class_weight, max_iter=3000, random_state=seed)
     with warnings.catch_warnings():
         # sklearn 1.5.2 passes an option newer SciPy no longer knows; harmless.
         warnings.filterwarnings("ignore", message="Unknown solver options")
         fitted.fit((t - means) / scales, y)
-    payload = {"format": LOGISTIC_FORMAT, "features": list(X.columns), "medians": medians.tolist(),
+    payload = {"format": LOGISTIC_FORMAT, "features": list(X.columns), "medians": med.tolist(),
                "means": means.tolist(), "scales": scales.tolist(), "coef": fitted.coef_[0].tolist(),
                "intercept": float(fitted.intercept_[0]),
                "preprocessing": "train-only median imputation; signed log1p; train-only standardisation",
-               "class_weight": "balanced", "C": 1.0, "seed": seed}
+               "class_weight": class_weight, "C": 1.0, "seed": seed}
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def score_logistic(model_text: str, X: pd.DataFrame) -> np.ndarray:
     m = json.loads(model_text)
-    if m.get("format") != LOGISTIC_FORMAT:
+    fmt = m.get("format")
+    if fmt not in (LOGISTIC_FORMAT, LOGISTIC_FORMAT_V2):
         raise ValueError("Unsupported logistic model format")
     array = X.loc[:, m["features"]].to_numpy(dtype=float)
-    medians, means, scales = (np.asarray(m[k], dtype=float) for k in ("medians", "means", "scales"))
+    medians = np.asarray(m["medians"], dtype=float)
+    coef = np.asarray(m["coef"], dtype=float)
+    if fmt == LOGISTIC_FORMAT_V2:
+        z = np.where(np.isnan(array), medians, array)
+        linear = np.clip(z @ coef + float(m["intercept"]), -500.0, 500.0)
+        return 1.0 / (1.0 + np.exp(-linear))
+    means, scales = (np.asarray(m[k], dtype=float) for k in ("means", "scales"))
     z = (_signed_log(np.where(np.isnan(array), medians, array)) - means) / scales
-    return 1.0 / (1.0 + np.exp(-(z @ np.asarray(m["coef"], dtype=float) + m["intercept"])))
+    linear = np.clip(z @ coef + float(m["intercept"]), -500.0, 500.0)
+    return 1.0 / (1.0 + np.exp(-linear))
 
 
-def train_lightgbm(X: pd.DataFrame, y: np.ndarray, X_val: pd.DataFrame, y_val: np.ndarray, seed: int = SEED) -> str:
+def train_lightgbm(
+    X: pd.DataFrame,
+    y: np.ndarray,
+    X_val: pd.DataFrame,
+    y_val: np.ndarray,
+    seed: int = SEED,
+    *,
+    use_class_weight: bool = True,
+) -> str:
     import lightgbm as lgb
 
     positives = float(y.sum())
-    params = {**LIGHTGBM_PARAMS, "seed": seed, "scale_pos_weight": (len(y) - positives) / max(positives, 1.0)}
+    scale_pos_weight = (len(y) - positives) / max(positives, 1.0) if use_class_weight else 1.0
+    min_leaf = min(LIGHTGBM_PARAMS["min_data_in_leaf"], max(5, len(y) // 10))
+    params = {**LIGHTGBM_PARAMS, "seed": seed, "scale_pos_weight": scale_pos_weight, "min_data_in_leaf": min_leaf}
     train_set = lgb.Dataset(X, label=y, free_raw_data=False)
     valid_set = lgb.Dataset(X_val, label=y_val, reference=train_set, free_raw_data=False)
     booster = lgb.train(params, train_set, num_boost_round=LIGHTGBM_MAX_ROUNDS, valid_sets=[valid_set],
@@ -189,7 +257,9 @@ def score_lightgbm(model_text: str, X: pd.DataFrame) -> np.ndarray:
     return booster.predict(X.loc[:, booster.feature_name()])
 
 
-def score(model_key: str, model_text: str, X: pd.DataFrame) -> np.ndarray:
+def score(model_key: str, model_text: str, X: pd.DataFrame, *, preprocessing: dict | None = None) -> np.ndarray:
+    if preprocessing is not None:
+        X = transform_numeric(X, preprocessing, impute_if_none=(model_key == "logistic_regression"))
     if model_key == "logistic_regression":
         return score_logistic(model_text, X)
     if model_key == "lightgbm":
@@ -199,14 +269,15 @@ def score(model_key: str, model_text: str, X: pd.DataFrame) -> np.ndarray:
     raise ValueError(f"Unknown model {model_key}")
 
 
-def _importance(model_key: str, model_text: str, top: int = 8) -> list[dict]:
+def _importance(model_key: str, model_text: str, top: int = 8, vocabulary: dict | None = None) -> list[dict]:
     if model_key == "logistic_regression":
         m = json.loads(model_text)
         weights = np.asarray(m["coef"], dtype=float)
         order = np.argsort(-np.abs(weights))[:top]
         total = float(np.abs(weights).sum()) or 1.0
         return [{"feature": m["features"][i], "share": float(abs(weights[i]) / total),
-                 "direction": "naik" if weights[i] > 0 else "turun", "definition": definition(m["features"][i])}
+                 "direction": "naik" if weights[i] > 0 else "turun",
+                 "definition": definition(m["features"][i], vocabulary)}
                 for i in order]
     if model_key == "lightgbm":
         import lightgbm as lgb
@@ -217,7 +288,7 @@ def _importance(model_key: str, model_text: str, top: int = 8) -> list[dict]:
         total = float(gain.sum()) or 1.0
         order = np.argsort(-gain)[:top]
         return [{"feature": names[i], "share": float(gain[i] / total), "direction": None,
-                 "definition": definition(names[i])} for i in order if gain[i] > 0]
+                 "definition": definition(names[i], vocabulary)} for i in order if gain[i] > 0]
     return []  # Isolation Forest: no label-based importance to report
 
 
@@ -308,15 +379,32 @@ def _category_breakdown(scores: np.ndarray, y: np.ndarray, part_categories: np.n
     return by_category, category_curve
 
 
-def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, *, feature_groups: list[str],
-              model_keys: list[str], train_share: float = 0.7, seed: int = SEED,
-              evaluate_test: bool = True) -> TrainingOutcome:
+def train_run(
+    frame: pd.DataFrame,
+    y: np.ndarray,
+    categories: pd.Series | None,
+    *,
+    feature_groups: list[str],
+    model_keys: list[str],
+    train_share: float = 0.7,
+    seed: int = SEED,
+    evaluate_test: bool = True,
+    categorical_encoding: CategoricalEncoding = "frequency",
+    scaler: ScalerKind = "standard",
+    imbalance_strategy: ImbalanceStrategy = "class_weight",
+) -> TrainingOutcome:
     started = time.perf_counter()
     if not model_keys:
         raise LabTrainingError("Pilih minimal satu model.")
     unknown = set(model_keys) - set(MODELS)
     if unknown:
         raise LabTrainingError(f"Model tidak dikenal: {', '.join(sorted(unknown))}")
+    if categorical_encoding not in CATEGORICAL_ENCODING_KEYS:
+        raise LabTrainingError(f"Metode categorical encoding tidak dikenal: {categorical_encoding}")
+    if scaler not in SCALER_KEYS:
+        raise LabTrainingError(f"Metode scaler tidak dikenal: {scaler}")
+    if imbalance_strategy not in IMBALANCE_STRATEGY_KEYS:
+        raise LabTrainingError(f"Strategi imbalanced data tidak dikenal: {imbalance_strategy}")
     try:
         requested = selected_features(feature_groups)
     except ValueError as exc:
@@ -345,10 +433,21 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
                                    + ". Tambahkan contoh pada periode latih tanpa mencampur urutan waktu.")
     feature_started = time.perf_counter()
     try:
-        matrix, vocabulary = build_matrix(frame, masks["train"], feature_groups)
+        matrix, vocabulary = build_matrix(
+            frame, masks["train"], feature_groups, categorical_encoding=categorical_encoding,
+        )
     except ValueError as exc:
         raise LabTrainingError(str(exc)) from exc
     feature_seconds = time.perf_counter() - feature_started
+
+    encoder = vocabulary.get("categorical_encoder")
+    if isinstance(encoder, dict):
+        replaced = set(encoder.get("replaced_features") or [])
+        requested = [c for c in requested if c not in replaced]
+        for encoded_col in encoder.get("feature_names") or []:
+            if encoded_col not in requested:
+                requested.append(encoded_col)
+
     train_matrix = matrix.loc[masks["train"], requested]
     unusable = [c for c in requested if train_matrix[c].isna().all()
                 or (train_matrix[c].notna().all() and train_matrix[c].nunique() <= 1)]
@@ -357,8 +456,37 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
         raise LabTrainingError("Semua fitur yang dipilih kosong atau konstan di dataset ini; pilih kelompok fitur lain.")
 
     eval_parts = ("train", "validation", "test") if evaluate_test else ("train", "validation")
-    X = {name: matrix.loc[masks[name], features] for name in eval_parts}
+    X_raw = {name: matrix.loc[masks[name], features] for name in eval_parts}
     Y = {name: y[masks[name]] for name in eval_parts}
+
+    # Centralized preprocessing: fitted STRICTLY on Training (70%) and transformed onto Validation & Testing.
+    preprocessing_spec = fit_preprocessing(
+        X_raw["train"],
+        features=features,
+        categorical_encoding=categorical_encoding,
+        scaler=scaler,
+        categorical_encoder=encoder,
+    )
+    stored_preprocessing = {
+        k: preprocessing_spec[k]
+        for k in ("version", "categorical_encoding", "scaler", "features", "medians", "center", "scale")
+    }
+    vocabulary["preprocessing"] = stored_preprocessing
+    X = {name: transform_numeric(X_raw[name], stored_preprocessing) for name in eval_parts}
+
+    # Imbalanced-data resampling: applied STRICTLY to (X_train, Y_train) for supervised models only.
+    try:
+        X_sup_train, y_sup_train, imbalance_info = resample_training(
+            X["train"],
+            Y["train"],
+            strategy=imbalance_strategy,
+            medians=stored_preprocessing["medians"],
+            seed=seed,
+        )
+    except ValueError as exc:
+        raise LabTrainingError(str(exc)) from exc
+
+    use_class_weight = imbalance_strategy == "class_weight"
     validation_categories = categories[masks["validation"]].to_numpy() if categories is not None else None
     test_categories = (categories[masks["test"]].to_numpy()
                        if evaluate_test and categories is not None else None)
@@ -369,9 +497,23 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
         spec = MODELS[key]
         model_started = time.perf_counter()
         if key == "logistic_regression":
-            model_text = train_logistic(X["train"], Y["train"], seed)
+            model_text = train_logistic(
+                X_sup_train,
+                y_sup_train,
+                seed,
+                class_weight="balanced" if use_class_weight else None,
+                pre_scaled=True,
+                medians=stored_preprocessing["medians"],
+            )
         elif key == "lightgbm":
-            model_text = train_lightgbm(X["train"], Y["train"], X["validation"], Y["validation"], seed)
+            model_text = train_lightgbm(
+                X_sup_train,
+                y_sup_train,
+                X["validation"],
+                Y["validation"],
+                seed,
+                use_class_weight=use_class_weight,
+            )
         else:
             model_text, _ = fit_model(X["train"], features, seed=seed)
         # Fit, early stopping, default threshold and threshold grid strictly use train/validation only.
@@ -394,7 +536,7 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
             "validation_curve": validation_curve,
             "validation_by_category": by_category,
             "validation_category_curve": category_curve,
-            "top_features": _importance(key, model_text),
+            "top_features": _importance(key, model_text, vocabulary=vocabulary),
         }
         test_curve: list[dict] = []
         if evaluate_test:
@@ -416,7 +558,8 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
             })
         summaries.append(summary)
         trained.append(TrainedModel(key, spec["artefact_type"], model_text, features,
-                                    [float(t) for t in thresholds], test_curve, default_index))
+                                    [float(t) for t in thresholds], test_curve, default_index,
+                                    preprocessing=stored_preprocessing))
 
     best = max(summaries, key=lambda s: (s["validation_ranking"]["average_precision"] or -1.0))["key"]
     results = {
@@ -424,13 +567,20 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
             "split": "chronological_whole_availability_groups", "evaluation": EVALUATION_PROTOCOL, "train_share": train_share,
             "validation_share": round((1 - train_share) / 2, 4), "test_share": round((1 - train_share) / 2, 4),
             "default_threshold": "max F1 on validation", "best_model_rule": "highest validation PR-AUC",
+            "categorical_encoding": categorical_encoding, "scaler": scaler, "imbalance_strategy": imbalance_strategy,
             "seed": seed, "unit": "FRAUD: one row per transaction, features as of that transaction",
         },
         "split": {name: _split_summary(frame, y, mask, reveal_labels=(evaluate_test or name != "test"))
                   for name, mask in masks.items()},
         "features": {"requested_groups": feature_groups, "used": features, "unusable": unusable,
-                     "definitions": {f: definition(f) for f in features}, "feature_seconds": round(feature_seconds, 2),
+                     "definitions": {f: definition(f, vocabulary) for f in features}, "feature_seconds": round(feature_seconds, 2),
                      "vocabulary": vocabulary},
+        "preprocessing": {
+            **stored_preprocessing,
+            "encoded_categorical_features": list((encoder or {}).get("feature_names") or []),
+            "fit_scope": "train_only",
+        },
+        "imbalance": imbalance_info,
         "positive_category_coverage": coverage,
         "models": summaries,
         "best_model": best,
