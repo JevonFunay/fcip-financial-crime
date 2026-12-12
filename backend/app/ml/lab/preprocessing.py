@@ -473,6 +473,43 @@ def _class_snapshot(y: np.ndarray) -> dict[str, Any]:
     }
 
 
+def _fallback_smote(X: np.ndarray, y: np.ndarray, *, k_neighbors: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Deterministic scikit-learn/NumPy SMOTE fallback when imbalanced-learn is absent in runtime."""
+    from sklearn.neighbors import NearestNeighbors
+
+    rng = np.random.default_rng(seed)
+    classes, counts = np.unique(y, return_counts=True)
+    min_idx = int(np.argmin(counts))
+    maj_idx = int(np.argmax(counts))
+    min_class, min_count = classes[min_idx], int(counts[min_idx])
+    n_to_generate = int(counts[maj_idx]) - min_count
+    if n_to_generate <= 0:
+        return X, y
+    X_min = X[y == min_class]
+    nn = NearestNeighbors(n_neighbors=k_neighbors + 1).fit(X_min)
+    neighbors = nn.kneighbors(X_min, return_distance=False)[:, 1:]
+    base_indices = rng.integers(0, min_count, size=n_to_generate)
+    nn_choices = rng.integers(0, k_neighbors, size=n_to_generate)
+    neighbor_indices = neighbors[base_indices, nn_choices]
+    alphas = rng.random(size=(n_to_generate, 1))
+    synthetic = X_min[base_indices] + alphas * (X_min[neighbor_indices] - X_min[base_indices])
+    return np.vstack([X, synthetic]), np.concatenate([y, np.full(n_to_generate, min_class, dtype=y.dtype)])
+
+
+def _fallback_undersample(X: pd.DataFrame, y: np.ndarray, *, seed: int) -> tuple[pd.DataFrame, np.ndarray]:
+    """Deterministic random undersampling fallback when imbalanced-learn is absent in runtime."""
+    rng = np.random.default_rng(seed)
+    classes, counts = np.unique(y, return_counts=True)
+    min_count = int(counts.min())
+    keep_indices = []
+    for cls in classes:
+        cls_idx = np.flatnonzero(y == cls)
+        chosen = np.sort(rng.choice(cls_idx, size=min_count, replace=False)) if len(cls_idx) > min_count else cls_idx
+        keep_indices.append(chosen)
+    selected = np.sort(np.concatenate(keep_indices))
+    return X.iloc[selected].reset_index(drop=True), y[selected]
+
+
 def resample_training(
     X_train: pd.DataFrame,
     y_train: np.ndarray,
@@ -524,31 +561,42 @@ def resample_training(
             raise ValueError(
                 "SMOTE memerlukan minimal 2 sampel pada kelas minoritas di data Training."
             )
-        from imblearn.over_sampling import SMOTE
-
         arr = X_train.to_numpy(dtype=float)
         med = np.asarray(medians, dtype=float)
         filled = np.where(np.isnan(arr), med, arr)
         k_neighbors = min(5, minority_count - 1)
-        sampler = SMOTE(random_state=seed, k_neighbors=k_neighbors)
-        X_res, y_res = sampler.fit_resample(filled, y_train.astype(int))
+        try:
+            from imblearn.over_sampling import SMOTE
+
+            sampler = SMOTE(random_state=seed, k_neighbors=k_neighbors)
+            X_res, y_res = sampler.fit_resample(filled, y_train.astype(int))
+            engine = "imbalanced-learn"
+        except ImportError:
+            X_res, y_res = _fallback_smote(filled, y_train.astype(int), k_neighbors=k_neighbors, seed=seed)
+            engine = "sklearn-fallback"
         X_out = pd.DataFrame(X_res, columns=X_train.columns)
         y_out = np.asarray(y_res, dtype=float)
         note = (
-            f"SMOTE (k={k_neighbors}) diterapkan hanya pada Training ({before['rows']:,} → {len(y_out):,} baris). "
+            f"SMOTE (k={k_neighbors}, {engine}) diterapkan hanya pada Training ({before['rows']:,} → {len(y_out):,} baris). "
             "Validation & Testing tetap distribusi asli; Isolation Forest tetap unsupervised."
         )
     else:  # "undersampling"
         if minority_count < 1:
             raise ValueError("Undersampling memerlukan minimal 1 sampel pada masing-masing kelas di Training.")
-        from imblearn.under_sampling import RandomUnderSampler
+        try:
+            from imblearn.under_sampling import RandomUnderSampler
 
-        sampler = RandomUnderSampler(random_state=seed)
-        X_res, y_res = sampler.fit_resample(X_train, y_train.astype(int))
-        X_out = pd.DataFrame(X_res, columns=X_train.columns).reset_index(drop=True)
-        y_out = np.asarray(y_res, dtype=float)
+            sampler = RandomUnderSampler(random_state=seed)
+            X_res, y_res = sampler.fit_resample(X_train, y_train.astype(int))
+            X_out = pd.DataFrame(X_res, columns=X_train.columns).reset_index(drop=True)
+            y_out = np.asarray(y_res, dtype=float)
+            engine = "imbalanced-learn"
+        except ImportError:
+            X_out, y_res = _fallback_undersample(X_train, y_train.astype(int), seed=seed)
+            y_out = np.asarray(y_res, dtype=float)
+            engine = "numpy-fallback"
         note = (
-            f"Random Undersampling diterapkan hanya pada Training ({before['rows']:,} → {len(y_out):,} baris). "
+            f"Random Undersampling ({engine}) diterapkan hanya pada Training ({before['rows']:,} → {len(y_out):,} baris). "
             "Validation & Testing tetap distribusi asli; Isolation Forest tetap unsupervised."
         )
 

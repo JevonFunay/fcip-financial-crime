@@ -203,6 +203,25 @@ def test_validate_preprocessing_refuses_nan_center() -> None:
         validate_preprocessing(prep, ["AMOUNT"])
 
 
+@pytest.mark.parametrize("strategy", ["smote", "undersampling"])
+def test_resampling_fallback_works_when_imblearn_is_unavailable(monkeypatch, strategy: str) -> None:
+    import sys
+    from app.ml.lab.preprocessing import resample_training
+
+    monkeypatch.setitem(sys.modules, "imblearn", None)
+    monkeypatch.setitem(sys.modules, "imblearn.over_sampling", None)
+    monkeypatch.setitem(sys.modules, "imblearn.under_sampling", None)
+
+    rng = np.random.default_rng(7)
+    X = pd.DataFrame({"f1": rng.normal(size=100), "f2": rng.normal(size=100)})
+    y = np.array([1.0] * 15 + [0.0] * 85)
+    X_res, y_res, meta = resample_training(X, y, strategy=strategy, medians=[0.0, 0.0], seed=42)
+    assert int((y_res == 1).sum()) == int((y_res == 0).sum())
+    assert len(X_res) == len(y_res)
+    assert meta["train_after"]["positives"] == meta["train_after"]["negatives"]
+    assert "fallback" in meta["note"]
+
+
 def test_api_end_to_end_one_hot_robust_smote_train_approve_and_monitor(
     client: TestClient, db: Session, auth_headers: Callable[[UserRole], dict[str, str]]
 ) -> None:
