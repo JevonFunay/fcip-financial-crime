@@ -9,9 +9,10 @@ Protocol (fixed in this prototype, recorded in every result):
   stopping and every model's default threshold use the validation rows.
 - Isolation Forest never sees a label: labels are used only to pick its default
   threshold on validation and to measure it, like the others.
-- Test rows are scored once, after everything is fixed. The threshold slider in
-  the UI shows validation figures; test figures are read for the chosen
-  threshold only once after a source protocol locks its chosen model at save.
+- Test rows are scored after fitting and threshold selection are fixed on train
+  and validation, so both Validation (15%) and Testing (15%) metrics can be
+  compared directly per candidate algorithm for stability/overfitting checks
+  without leaking test labels into training or threshold selection.
 
 Artefacts are text (JSON / LightGBM text), never pickle, like the rest of FCIP.
 """
@@ -82,7 +83,7 @@ class TrainingOutcome:
 
 # --- splitting ---------------------------------------------------------------------------------
 
-EVALUATION_PROTOCOL = "sealed_final_v2"
+EVALUATION_PROTOCOL = "open_comparison_v1"
 
 
 def availability_dates(frame: pd.DataFrame) -> pd.Series:
@@ -228,12 +229,42 @@ def point(scores: np.ndarray, y: np.ndarray, threshold: float) -> dict:
     fp = int((flagged & (y == 0)).sum())
     fn = int((~flagged & (y == 1)).sum())
     tn = int((~flagged & (y == 0)).sum())
+    total = tp + fp + fn + tn
     precision = tp / (tp + fp) if tp + fp else None
     recall = tp / (tp + fn) if tp + fn else None
     f1 = (2 * precision * recall / (precision + recall)) if precision and recall else 0.0
+    accuracy = (tp + tn) / total if total else None
     return {"threshold": float(threshold), "tp": tp, "fp": fp, "fn": fn, "tn": tn, "flagged": tp + fp,
-            "precision": precision, "recall": recall, "f1": f1,
-            "flagged_per_10k": float(10_000 * (tp + fp) / len(y)) if len(y) else 0.0}
+            "precision": precision, "recall": recall, "f1": f1, "accuracy": accuracy,
+            "flagged_per_10k": float(10_000 * (tp + fp) / total) if total else 0.0}
+
+
+def _stability(val_point: dict, test_point: dict, val_rank: dict, test_rank: dict, test_y: np.ndarray) -> dict:
+    val_f1, test_f1 = val_point.get("f1"), test_point.get("f1")
+    delta_f1 = round(float(val_f1 - test_f1), 4) if val_f1 is not None and test_f1 is not None else None
+    val_ap, test_ap = val_rank.get("average_precision"), test_rank.get("average_precision")
+    delta_pr_auc = round(float(val_ap - test_ap), 4) if val_ap is not None and test_ap is not None else None
+    val_acc, test_acc = val_point.get("accuracy"), test_point.get("accuracy")
+    delta_accuracy = round(float(val_acc - test_acc), 4) if val_acc is not None and test_acc is not None else None
+    if not len(test_y) or test_y.min() == test_y.max():
+        status, label = "INSUFFICIENT_DATA", "1 kelas pada Testing"
+    else:
+        deltas = [d for d in (delta_f1, delta_pr_auc) if d is not None]
+        max_drop = max(deltas) if deltas else 0.0
+        max_gap = max(abs(d) for d in deltas) if deltas else 0.0
+        if max_drop >= 0.10:
+            status, label = "OVERFIT_RISK", "Indikasi overfitting"
+        elif max_gap >= 0.05:
+            status, label = "MODERATE_DRIFT", "Selisih moderat"
+        else:
+            status, label = "STABLE", "Stabil"
+    return {
+        "delta_f1": delta_f1,
+        "delta_pr_auc": delta_pr_auc,
+        "delta_accuracy": delta_accuracy,
+        "status": status,
+        "label": label,
+    }
 
 
 def ranking(scores: np.ndarray, y: np.ndarray) -> dict:
@@ -262,8 +293,24 @@ def candidate_thresholds(val_scores: np.ndarray, default: float) -> np.ndarray:
 
 # --- the run -----------------------------------------------------------------------------------
 
+def _category_breakdown(scores: np.ndarray, y: np.ndarray, part_categories: np.ndarray | None,
+                        thresholds: np.ndarray, default: float) -> tuple[list[dict] | None, list[list[dict]] | None]:
+    if part_categories is None:
+        return None, None
+    positive_categories = sorted({c for c in part_categories[y == 1]})
+    category_masks = {value: (y == 1) & (part_categories == value) for value in positive_categories}
+    flagged = scores >= default
+    by_category = [{"category": value or "(kosong)", "positives": int(rows.sum()),
+                    "caught": int((rows & flagged).sum())} for value, rows in category_masks.items()]
+    category_curve = [[{"category": value or "(kosong)", "positives": int(rows.sum()),
+                        "caught": int((rows & (scores >= threshold)).sum())}
+                       for value, rows in category_masks.items()] for threshold in thresholds]
+    return by_category, category_curve
+
+
 def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, *, feature_groups: list[str],
-              model_keys: list[str], train_share: float, seed: int = SEED) -> TrainingOutcome:
+              model_keys: list[str], train_share: float = 0.7, seed: int = SEED,
+              evaluate_test: bool = True) -> TrainingOutcome:
     started = time.perf_counter()
     if not model_keys:
         raise LabTrainingError("Pilih minimal satu model.")
@@ -288,7 +335,8 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
     coverage = {}
     if categories is not None:
         values = categories.fillna("").astype(str).str.strip().to_numpy()
-        for name in ("train", "validation"):
+        coverage_parts = ("train", "validation", "test") if evaluate_test else ("train", "validation")
+        for name in coverage_parts:
             present = values[masks[name] & (y == 1)]
             coverage[name] = {value: int((present == value).sum()) for value in sorted(set(present)) if value}
         absent = sorted(set(coverage["validation"]) - set(coverage["train"]))
@@ -308,9 +356,12 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
     if not features:
         raise LabTrainingError("Semua fitur yang dipilih kosong atau konstan di dataset ini; pilih kelompok fitur lain.")
 
-    X = {name: matrix.loc[masks[name], features] for name in ("train", "validation")}
-    Y = {name: y[masks[name]] for name in ("train", "validation")}
+    eval_parts = ("train", "validation", "test") if evaluate_test else ("train", "validation")
+    X = {name: matrix.loc[masks[name], features] for name in eval_parts}
+    Y = {name: y[masks[name]] for name in eval_parts}
     validation_categories = categories[masks["validation"]].to_numpy() if categories is not None else None
+    test_categories = (categories[masks["test"]].to_numpy()
+                       if evaluate_test and categories is not None else None)
 
     trained: list[TrainedModel] = []
     summaries: list[dict] = []
@@ -323,49 +374,60 @@ def train_run(frame: pd.DataFrame, y: np.ndarray, categories: pd.Series | None, 
             model_text = train_lightgbm(X["train"], Y["train"], X["validation"], Y["validation"], seed)
         else:
             model_text, _ = fit_model(X["train"], features, seed=seed)
+        # Fit, early stopping, default threshold and threshold grid strictly use train/validation only.
         val_scores = score(key, model_text, X["validation"])
         default = best_f1_threshold(val_scores, Y["validation"])
         thresholds = candidate_thresholds(val_scores, default)
         default_index = int(np.flatnonzero(thresholds == default)[0])
+        val_rank = ranking(val_scores, Y["validation"])
         validation_curve = [point(val_scores, Y["validation"], t) for t in thresholds]
-        by_category = None
-        if validation_categories is not None:
-            flagged = val_scores >= default
-            by_category = []
-            for value in sorted({c for c in validation_categories[Y["validation"] == 1]}):
-                rows = (Y["validation"] == 1) & (validation_categories == value)
-                by_category.append({"category": value or "(kosong)", "positives": int(rows.sum()),
-                                    "caught": int((rows & flagged).sum())})
-        category_curve = None
-        if validation_categories is not None:
-            positive_categories = sorted({c for c in validation_categories[Y["validation"] == 1]})
-            category_masks = {value: (Y["validation"] == 1) & (validation_categories == value)
-                              for value in positive_categories}
-            category_curve = [[{"category": value or "(kosong)", "positives": int(rows.sum()),
-                                "caught": int((rows & (val_scores >= threshold)).sum())}
-                               for value, rows in category_masks.items()] for threshold in thresholds]
-        summaries.append({
+        validation_at_default = validation_curve[default_index]
+        by_category, category_curve = _category_breakdown(
+            val_scores, Y["validation"], validation_categories, thresholds, default,
+        )
+        summary: dict = {
             "key": key, "name": spec["name"], "kind": spec["kind"], "description": spec["description"],
             "seconds": round(time.perf_counter() - model_started, 2),
             "default_index": default_index,
-            "validation_ranking": ranking(val_scores, Y["validation"]),
+            "validation_ranking": val_rank,
+            "validation_at_default": validation_at_default,
             "validation_curve": validation_curve,
             "validation_by_category": by_category,
             "validation_category_curve": category_curve,
             "top_features": _importance(key, model_text),
-        })
+        }
+        test_curve: list[dict] = []
+        if evaluate_test:
+            test_scores = score(key, model_text, X["test"])
+            test_rank = ranking(test_scores, Y["test"])
+            test_curve = [point(test_scores, Y["test"], t) for t in thresholds]
+            test_at_default = test_curve[default_index]
+            test_by_category, test_category_curve = _category_breakdown(
+                test_scores, Y["test"], test_categories, thresholds, default,
+            )
+            summary.update({
+                "test_ranking": test_rank,
+                "test_at_default": test_at_default,
+                "test_at_threshold": test_at_default,
+                "test_curve": test_curve,
+                "test_by_category": test_by_category,
+                "test_category_curve": test_category_curve,
+                "stability": _stability(validation_at_default, test_at_default, val_rank, test_rank, Y["test"]),
+            })
+        summaries.append(summary)
         trained.append(TrainedModel(key, spec["artefact_type"], model_text, features,
-                                    [float(t) for t in thresholds], [], default_index))
+                                    [float(t) for t in thresholds], test_curve, default_index))
 
     best = max(summaries, key=lambda s: (s["validation_ranking"]["average_precision"] or -1.0))["key"]
     results = {
         "protocol": {
             "split": "chronological_whole_availability_groups", "evaluation": EVALUATION_PROTOCOL, "train_share": train_share,
             "validation_share": round((1 - train_share) / 2, 4), "test_share": round((1 - train_share) / 2, 4),
-            "default_threshold": "max F1 on validation", "best_model_rule": "highest validation average precision",
+            "default_threshold": "max F1 on validation", "best_model_rule": "highest validation PR-AUC",
             "seed": seed, "unit": "FRAUD: one row per transaction, features as of that transaction",
         },
-        "split": {name: _split_summary(frame, y, mask, reveal_labels=name != "test") for name, mask in masks.items()},
+        "split": {name: _split_summary(frame, y, mask, reveal_labels=(evaluate_test or name != "test"))
+                  for name, mask in masks.items()},
         "features": {"requested_groups": feature_groups, "used": features, "unusable": unusable,
                      "definitions": {f: definition(f) for f in features}, "feature_seconds": round(feature_seconds, 2),
                      "vocabulary": vocabulary},

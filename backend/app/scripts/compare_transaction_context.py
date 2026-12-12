@@ -117,7 +117,7 @@ def run(data: Path, mapping_path: Path, expected_sha256: str, out: Path, train_s
     results, selected = {}, {}
     for name, groups in VARIANTS.items():
         outcome = train_run(mapped.frame, mapped.labels, mapped.categories, feature_groups=groups,
-                            model_keys=MODEL_KEYS, train_share=train_share)
+                            model_keys=MODEL_KEYS, train_share=train_share, evaluate_test=False)
         if (any(model.test_curve for model in outcome.models)
                 or set(outcome.results["split"]["test"]) - {"rows", "date_from", "date_to", "availability_from", "availability_to"}):
             raise ValueError("Comparison must not disclose or score final outcomes")

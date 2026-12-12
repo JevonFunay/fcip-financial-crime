@@ -185,15 +185,17 @@ def evaluation_state(db: Session, dataset: LabDataset, run: LabRun | None = None
 
 
 def public_run_results(run: LabRun) -> dict:
-    # Legacy results stay byte-for-byte in storage, but candidate TEST metrics
-    # must not leak through the comparison endpoint after the gate is added.
+    # Open comparison protocol: expose Validation and Testing metrics per
+    # candidate algorithm so reviewers can inspect stability/overfitting directly.
     results = deepcopy(run.results)
-    results.pop("positive_rate_test", None)
-    if isinstance(results.get("split", {}).get("test"), dict):
-        results["split"]["test"].pop("positives", None)
     for model in results.get("models", []):
-        model.pop("test", None)
-        model.pop("test_by_category", None)
+        curve = model.get("validation_curve")
+        default_index = model.get("default_index")
+        if "validation_at_default" not in model and isinstance(curve, list) and isinstance(default_index, int):
+            if 0 <= default_index < len(curve):
+                model["validation_at_default"] = curve[default_index]
+        if "test_at_threshold" not in model and "test_at_default" in model:
+            model["test_at_threshold"] = model["test_at_default"]
     return results
 
 
@@ -263,7 +265,7 @@ def train(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> Lab
     vocabulary = outcome.results["features"]["vocabulary"]
     candidates = [LabModel(model_key=model.key, artefact_type=model.artefact_type,
                            model_text=model.model_text, features=model.features, vocabulary=vocabulary,
-                           thresholds=model.thresholds, test_curve=[], default_index=model.default_index)
+                           thresholds=model.thresholds, test_curve=model.test_curve, default_index=model.default_index)
                   for model in outcome.models]
     snapshot = {**deepcopy(config), "protocol_version": EVALUATION_PROTOCOL,
                 "source_file_sha256": dataset.file_sha256, "mapping_snapshot": deepcopy(protocol.mapping_snapshot),
@@ -400,11 +402,19 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
         # Flat keys, so the existing model cards in the UI show them like any version's validation.
         "validation": {
             "average_precision": summary["validation_ranking"]["average_precision"],
+            "roc_auc": summary["validation_ranking"].get("roc_auc"),
             "precision": validation_point["precision"], "recall": validation_point["recall"],
-            "f1": validation_point["f1"], "threshold": threshold, "at_threshold": validation_point,
+            "f1": validation_point["f1"], "accuracy": validation_point.get("accuracy"),
+            "threshold": threshold, "at_threshold": validation_point,
         },
-        "test": {"at_threshold": test_point, "by_category": by_category, "revealed_once": True,
-                 "locked_at": protocol.final_locked_at.isoformat()},
+        "test": {
+            "average_precision": test_point.get("average_precision"),
+            "roc_auc": test_point.get("roc_auc"),
+            "precision": test_point.get("precision"), "recall": test_point.get("recall"),
+            "f1": test_point.get("f1"), "accuracy": test_point.get("accuracy"),
+            "at_threshold": test_point, "by_category": by_category, "revealed_once": True,
+            "locked_at": protocol.final_locked_at.isoformat(),
+        },
         "lab_run_id": str(run.id),
         "lab_model_key": model_key,
         "approval": APPROVAL_NOTE,

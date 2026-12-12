@@ -38,6 +38,27 @@ function pct(value: number | null | undefined): string {
     : "–";
 }
 
+function dec(value: number | null | undefined, digits = 3): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString("id-ID", { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    : "–";
+}
+
+function metricAccuracy(p: LabModelVersion["validation"] | undefined): number | null {
+  if (!p) return null;
+  if (typeof p.accuracy === "number" && Number.isFinite(p.accuracy)) return p.accuracy;
+  if (
+    typeof p.tp === "number" &&
+    typeof p.fp === "number" &&
+    typeof p.fn === "number" &&
+    typeof p.tn === "number"
+  ) {
+    const total = p.tp + p.fp + p.fn + p.tn;
+    return total > 0 ? (p.tp + p.tn) / total : null;
+  }
+  return null;
+}
+
 function num(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("id-ID") : "–";
 }
@@ -179,16 +200,24 @@ function VersionCard({
           <dd className="mono">{score(version.threshold)}</dd>
         </div>
         <div>
-          <dt>Pada data pembanding</dt>
-          <dd>
-            ketepatan {pct(version.validation.precision)} · cakupan {pct(version.validation.recall)}
+          <dt>Validation (15%)</dt>
+          <dd className="lab-version-metrics">
+            <span>PR-AUC <strong>{dec(version.validation_ranking?.average_precision)}</strong></span>
+            <span>F1-Score <strong>{pct(version.validation.f1)}</strong></span>
+            <span>Accuracy <strong>{pct(metricAccuracy(version.validation))}</strong></span>
+            <span>Precision {pct(version.validation.precision)} · Recall {pct(version.validation.recall)}</span>
           </dd>
         </div>
         <div>
-          <dt>{version.evaluation_state === "REVEALED" ? "Uji akhir · pilihan terkunci" : "Hasil uji terdahulu · sudah terbuka"}</dt>
-          <dd>
-            ketepatan {pct(version.test.precision)} · cakupan {pct(version.test.recall)} ·{" "}
-            {num(Math.round(version.test.flagged_per_10k ?? NaN))} ditandai / 10.000 transaksi
+          <dt>Testing (15%) · {version.evaluation_state === "REVEALED" ? "pilihan terkunci" : "riwayat"}</dt>
+          <dd className="lab-version-metrics">
+            <span>PR-AUC <strong>{dec(version.test_ranking?.average_precision)}</strong></span>
+            <span>F1-Score <strong>{pct(version.test.f1)}</strong></span>
+            <span>Accuracy <strong>{pct(version.accuracy ?? metricAccuracy(version.test))}</strong></span>
+            <span>
+              Precision {pct(version.test.precision)} · Recall {pct(version.test.recall)} ·{" "}
+              {num(Math.round(version.test.flagged_per_10k ?? NaN))} / 10.000 ditandai
+            </span>
           </dd>
         </div>
         <div>
@@ -291,7 +320,9 @@ function VersionCard({
       <details className="lab-version-history">
         <summary>Identitas versi dan istilah pengujian</summary>
         <p className="small">Versi <span className="mono">{version.version}</span> · status teknis <span className="mono">{version.state}</span> · {version.training_kind === "supervised" ? "belajar dari label (supervised)" : "belajar tanpa label saat pelatihan (unsupervised)"}.</p>
-        <p className="small">Ketepatan menunjukkan bagian hasil ditandai yang berlabel positif; cakupan menunjukkan bagian contoh positif yang ditemukan. Keduanya mengikuti jawaban acuan pada data simulasi, bukan kepastian fraud.</p>
+        <p className="small">
+          PR-AUC merangkum kemampuan ranking di seluruh threshold; Precision adalah proporsi prediksi positif yang tepat; Recall adalah proporsi kasus positif yang tertangkap; F1-Score menyeimbangkan Precision dan Recall; Accuracy adalah proporsi keseluruhan prediksi yang tepat. Semua angka merujuk pada label data simulasi, bukan bukti kejahatan.
+        </p>
       </details>
     </article>
   );

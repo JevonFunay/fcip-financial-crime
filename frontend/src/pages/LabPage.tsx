@@ -26,8 +26,10 @@ import type {
   LabModelResult,
   LabModelsResponse,
   LabOptions,
+  LabRanking,
   LabRun,
   LabSavedModel,
+  LabStability,
 } from "../types/lab";
 import "../lab.css";
 
@@ -110,16 +112,52 @@ function kindLabel(kind: string): string {
   return kind === "supervised" ? "Belajar dari jawaban acuan" : "Belajar dari pola data";
 }
 
+function pointAccuracy(p: Partial<LabCurvePoint> | null | undefined): number | null {
+  if (!p) return null;
+  if (typeof p.accuracy === "number" && Number.isFinite(p.accuracy)) return p.accuracy;
+  if (
+    typeof p.tp === "number" &&
+    typeof p.fp === "number" &&
+    typeof p.fn === "number" &&
+    typeof p.tn === "number"
+  ) {
+    const total = p.tp + p.fp + p.fn + p.tn;
+    return total > 0 ? (p.tp + p.tn) / total : null;
+  }
+  return null;
+}
+
+function signedPp(delta: number | null | undefined): string {
+  if (typeof delta !== "number" || !Number.isFinite(delta)) return "–";
+  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  return `${sign}${(Math.abs(delta) * 100).toLocaleString("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pp`;
+}
+
+function signedDec(delta: number | null | undefined, digits = 3): string {
+  if (typeof delta !== "number" || !Number.isFinite(delta)) return "–";
+  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  return `${sign}${Math.abs(delta).toLocaleString("id-ID", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+function stabilityBadgeClass(status: LabStability["status"] | undefined): string {
+  if (status === "STABLE") return "badge-green";
+  if (status === "MODERATE_DRIFT") return "badge-amber";
+  if (status === "OVERFIT_RISK") return "badge-red";
+  return "";
+}
+
 function EvaluationGuide() {
   return <details className="lab-glossary">
-    <summary><Icon name="info" size={17} /> Cara membaca hasil pengujian</summary>
+    <summary><Icon name="info" size={17} /> Panduan metrik evaluasi (Validation vs. Testing)</summary>
     <dl>
-      <div><dt>Ketepatan (precision)</dt><dd>Dari hasil yang ditandai, berapa bagian yang berlabel positif menurut jawaban acuan.</dd></div>
-      <div><dt>Cakupan (recall)</dt><dd>Dari seluruh contoh berlabel positif, berapa bagian yang berhasil ditandai.</dd></div>
-      <div><dt>Peringkat keseluruhan (AP)</dt><dd>Ringkasan kemampuan mengurutkan contoh positif pada berbagai batas penandaan. Dipakai untuk membandingkan model di data pembanding.</dd></div>
-      <div><dt>Keseimbangan hasil (F1)</dt><dd>Ringkasan ketepatan dan cakupan. Titik F1 tertinggi pada data pembanding menjadi saran awal, bukan jaminan cocok untuk operasional.</dd></div>
+      <div><dt>PR-AUC</dt><dd>Area di bawah kurva Precision–Recall (Average Precision). Metrik utama untuk data tidak seimbang guna membandingkan kemampuan ranking antar algoritma di semua threshold.</dd></div>
+      <div><dt>Precision</dt><dd>Dari semua transaksi yang ditandai positif oleh model, berapa proporsi yang benar-benar berlabel positif (<code>TP / (TP + FP)</code>).</dd></div>
+      <div><dt>Recall</dt><dd>Dari seluruh transaksi berlabel positif pada data acuan, berapa proporsi yang berhasil ditangkap model (<code>TP / (TP + FN)</code>).</dd></div>
+      <div><dt>F1-Score</dt><dd>Rata-rata harmonik Precision dan Recall. Titik F1-Score tertinggi pada <strong>Validation</strong> menjadi saran awal threshold.</dd></div>
+      <div><dt>Accuracy</dt><dd>Proporsi keseluruhan prediksi yang tepat (<code>(TP + TN) / Total</code>). Pada kasus kelas tidak seimbang, wajib dibaca bersama PR-AUC, Precision, dan Recall.</dd></div>
+      <div><dt>Confusion Matrix</dt><dd>Matriks 2×2 (<code>TP</code>, <code>FP</code>, <code>FN</code>, <code>TN</code>) untuk melihat rincian hasil prediksi pada <strong>Validation</strong> dan <strong>Testing</strong> serta mendeteksi indikasi overfitting.</dd></div>
     </dl>
-    <p>Semua angka dibandingkan dengan label pada data simulasi. Angka ini tidak menunjukkan peluang suatu transaksi melakukan kejahatan.</p>
+    <p>Semua metrik dihitung terhadap label pada data contoh/simulasi. Skor model membantu investigasi dan bukan bukti perbuatan salah.</p>
   </details>;
 }
 
@@ -606,7 +644,7 @@ function TrainingStep({
   const queryClient = useQueryClient();
   const [groups, setGroups] = useState<string[]>(() => options.feature_groups.filter((g) => g.default).map((g) => g.key));
   const [models, setModels] = useState<string[]>(() => options.models.filter((m) => m.default).map((m) => m.key));
-  const [trainShare, setTrainShare] = useState(dataset.evaluation?.train_share ?? 0.6);
+  const [trainShare, setTrainShare] = useState(dataset.evaluation?.train_share ?? 0.7);
   const closed = ["REVEALED", "LEGACY_EXPOSED"].includes(dataset.evaluation?.state ?? "");
   const editable = canWrite && !closed;
   useEffect(() => {
@@ -679,7 +717,7 @@ function TrainingStep({
             ))}
           </fieldset>
           <label className="lab-share">
-            Bagian contoh untuk belajar: {pct(trainShare, 0)}
+            Porsi data Training: {pct(trainShare, 0)} (Validation {pct(rest, 0)} · Testing {pct(rest, 0)})
             <input
               type="range"
               min={0.5}
@@ -690,7 +728,7 @@ function TrainingStep({
               onChange={(event) => setTrainShare(Number(event.target.value))}
             />
             <small className="muted">
-              Berdasarkan waktu: {pct(trainShare, 0)} contoh terlama untuk belajar, {pct(rest, 0)} untuk membandingkan pilihan, dan {pct(rest, 0)} terbaru disimpan untuk uji akhir.
+              Split kronologis (default 70/15/15): {pct(trainShare, 0)} data terlama untuk Training, {pct(rest, 0)} berikutnya untuk Validation (penyetelan threshold & seleksi model), dan {pct(rest, 0)} terbaru untuk Testing (cek stabilitas & overfitting).
             </small>
           </label>
           {editable ? (
@@ -738,7 +776,7 @@ function CurveChart({ curve, index, defaultIndex }: { curve: LabCurvePoint[]; in
   }
   return (
     <svg className="lab-chart" viewBox={`0 0 ${width} ${height}`} role="img"
-      aria-label="Ketepatan dan cakupan pada data pembanding untuk setiap batas penandaan; angka rinci tersedia di samping grafik">
+      aria-label="Kurva Precision dan Recall pada Validation untuk setiap nilai threshold; angka rinci tersedia di samping grafik">
       {[0, 0.5, 1].map((v) => (
         <g key={v}>
           <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} className="lab-chart-grid" />
@@ -752,6 +790,92 @@ function CurveChart({ curve, index, defaultIndex }: { curve: LabCurvePoint[]; in
       <text x={pad.left} y={height - 6} className="lab-chart-label">Batas rendah · lebih banyak ditandai</text>
       <text x={width - pad.right} y={height - 6} textAnchor="end" className="lab-chart-label">Batas tinggi · lebih sedikit ditandai</text>
     </svg>
+  );
+}
+
+function ConfusionMatrixCard({
+  title,
+  tone,
+  point,
+  ranking,
+}: {
+  title: string;
+  tone: "validation" | "test";
+  point: LabCurvePoint | null | undefined;
+  ranking?: LabRanking | null;
+}) {
+  if (!point) {
+    return (
+      <div className={`lab-cm-card lab-cm-${tone}`}>
+        <div className="lab-cm-head">
+          <strong>{title}</strong>
+          <span className="badge">Belum tersedia</span>
+        </div>
+        <p className="small muted">Data Confusion Matrix belum tersedia pada hasil percobaan lama ini.</p>
+      </div>
+    );
+  }
+  const total = point.tp + point.fp + point.fn + point.tn;
+  const share = (count: number) => (total > 0 ? pct(count / total, 1) : "–");
+  const acc = pointAccuracy(point);
+
+  return (
+    <div className={`lab-cm-card lab-cm-${tone}`}>
+      <div className="lab-cm-head">
+        <div>
+          <strong>{title}</strong>
+          <small className="muted">{num(total)} transaksi · threshold {threshold(point.threshold)}</small>
+        </div>
+        <span className={`badge ${tone === "validation" ? "badge-blue" : ""}`}>
+          PR-AUC {dec(ranking?.average_precision)}
+        </span>
+      </div>
+      <div className="table-scroll">
+        <table className="lab-cm-table" aria-label={`Confusion Matrix ${title}`}>
+          <thead>
+            <tr>
+              <th aria-label="Aktual / Prediksi" />
+              <th>Prediksi Positif</th>
+              <th>Prediksi Negatif</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Aktual Positif</th>
+              <td className="lab-cm-cell lab-cm-tp">
+                <span className="lab-cm-tag">TP</span>
+                <strong>{num(point.tp)}</strong>
+                <small>{share(point.tp)}</small>
+              </td>
+              <td className="lab-cm-cell lab-cm-fn">
+                <span className="lab-cm-tag">FN</span>
+                <strong>{num(point.fn)}</strong>
+                <small>{share(point.fn)}</small>
+              </td>
+            </tr>
+            <tr>
+              <th>Aktual Negatif</th>
+              <td className="lab-cm-cell lab-cm-fp">
+                <span className="lab-cm-tag">FP</span>
+                <strong>{num(point.fp)}</strong>
+                <small>{share(point.fp)}</small>
+              </td>
+              <td className="lab-cm-cell lab-cm-tn">
+                <span className="lab-cm-tag">TN</span>
+                <strong>{num(point.tn)}</strong>
+                <small>{share(point.tn)}</small>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <dl className="lab-cm-summary">
+        <div><dt>Precision</dt><dd>{pct(point.precision)}</dd></div>
+        <div><dt>Recall</dt><dd>{pct(point.recall)}</dd></div>
+        <div><dt>F1-Score</dt><dd>{pct(point.f1)}</dd></div>
+        <div><dt>Accuracy</dt><dd>{pct(acc)}</dd></div>
+      </dl>
+    </div>
   );
 }
 
@@ -782,7 +906,15 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
       void queryClient.invalidateQueries({ queryKey: ["lab-datasets"] });
     },
   });
-  const point = model.validation_curve[Math.min(index, model.validation_curve.length - 1)];
+  const safeIndex = Math.min(index, model.validation_curve.length - 1);
+  const point = model.validation_curve[safeIndex];
+  const testPoint = model.test_curve?.[safeIndex] ?? model.test_at_threshold ?? model.test_at_default ?? null;
+  const trainShare = results.protocol?.train_share ?? run.config?.train_share ?? 0.7;
+  const valShare = results.protocol?.validation_share ?? (1 - trainShare) / 2;
+  const testShare = results.protocol?.test_share ?? (1 - trainShare) / 2;
+  const trainPctLabel = pct(trainShare, 0);
+  const valPctLabel = pct(valShare, 0);
+  const testPctLabel = pct(testShare, 0);
   const categories = useMemo(() => {
     const names = new Set<string>();
     results.models.forEach((m) => m.validation_by_category?.forEach((c) => names.add(c.category)));
@@ -799,22 +931,32 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
         <div className="section-head">
           <div>
             <span className="section-kicker">LANGKAH 4</span>
-            <h2 id="lab-step-4">Bagaimana hasilnya pada contoh pembanding?</h2>
+            <h2 id="lab-step-4">Perbandingan Evaluasi: Validation ({valPctLabel}) vs. Testing ({testPctLabel})</h2>
             <p>
-              Bandingkan pilihan menggunakan data pembanding (validasi). Contoh untuk uji akhir tetap disimpan sampai satu pilihan dikunci.
+              Model dilatih pada <strong>Training ({trainPctLabel})</strong> dan threshold dipilih pada <strong>Validation ({valPctLabel})</strong>.
+              Bandingkan metrik <strong>Validation ({valPctLabel})</strong> dan <strong>Testing ({testPctLabel})</strong> secara langsung untuk mengecek stabilitas dan indikasi overfitting.
             </p>
           </div>
         </div>
-        {evaluation?.state === "LEGACY_EXPOSED" && <p className="notice lab-note">Percobaan lama ini sudah menampilkan hasil uji. Hasilnya tetap dapat dibaca sebagai riwayat, tetapi bukan uji akhir yang baru.</p>}
-        {evaluation?.state === "REVEALED" && <p className="notice lab-note">Pilihan akhir untuk file ini sudah dikunci. Hasil pembanding tetap dapat dibaca; model dan batas penandaannya tidak dapat diganti.</p>}
+        {evaluation?.state === "LEGACY_EXPOSED" && <p className="notice lab-note">Percobaan lama ini sudah menampilkan hasil uji. Hasilnya tetap dapat dibaca sebagai riwayat.</p>}
+        {evaluation?.state === "REVEALED" && <p className="notice lab-note">Pilihan akhir untuk file ini sudah dikunci sebagai rancangan model. Hasil perbandingan tetap dapat dibaca.</p>}
         <EvaluationGuide />
         <div className="lab-split">
           {(["train", "validation", "test"] as const).map((part) => (
             <div key={part} className="lab-split-part">
-              <span>{part === "train" ? "1. Belajar dari contoh" : part === "validation" ? "2. Membandingkan pilihan" : "3. Uji akhir tersimpan"}</span>
+              <span>
+                {part === "train"
+                  ? `1. Training (${trainPctLabel})`
+                  : part === "validation"
+                    ? `2. Validation (${valPctLabel})`
+                    : `3. Testing (${testPctLabel})`}
+              </span>
               <strong>{num(results.split[part].rows)} baris</strong>
               <small>
-                {part !== "test" ? `${num(results.split[part].positives)} berlabel positif · ` : "jawaban uji disimpan · "}{dateOnly(results.split[part].date_from)} – {dateOnly(results.split[part].date_to)}
+                {results.split[part].positives != null
+                  ? `${num(results.split[part].positives)} positif · `
+                  : "jumlah positif tidak tercatat · "}
+                {dateOnly(results.split[part].date_from)} – {dateOnly(results.split[part].date_to)}
               </small>
             </div>
           ))}
@@ -823,41 +965,79 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
           <table className="table lab-compare">
             <thead>
               <tr>
-                <th>Model</th>
-                <th>Cara belajar</th>
-                <th className="num">Peringkat (AP)</th>
-                <th className="num">Ketepatan</th>
-                <th className="num">Cakupan</th>
-                <th className="num">Ditandai / 10.000 transaksi</th>
-                <th className="num">Lama belajar</th>
+                <th>Algoritma</th>
+                <th>Partisi</th>
+                <th className="num">PR-AUC</th>
+                <th className="num">Precision</th>
+                <th className="num">Recall</th>
+                <th className="num">F1-Score</th>
+                <th className="num">Accuracy</th>
+                <th>Stabilitas (Val − Test)</th>
               </tr>
             </thead>
-            <tbody>
-              {results.models.map((m: LabModelResult) => (
-                <tr key={m.key} className={m.key === results.best_model ? "is-best" : ""}>
-                  <td>
-                    <strong>{m.name}</strong>
-                    {m.key === results.best_model && <span className="badge badge-blue lab-best">AP tertinggi pada pembanding</span>}
-                  </td>
-                  <td><span className={`lab-kind lab-kind-${m.kind}`}>{kindLabel(m.kind)}</span></td>
-                  <td className="num">{dec(m.validation_ranking.average_precision)}</td>
-                  <td className="num">{pct(m.validation_curve[m.default_index].precision)}</td>
-                  <td className="num">{pct(m.validation_curve[m.default_index].recall)}</td>
-                  <td className="num">{num(m.validation_curve[m.default_index].flagged_per_10k, 0)}</td>
-                  <td className="num">{num(m.seconds, 1)} s</td>
-                </tr>
-              ))}
-            </tbody>
+            {results.models.map((m: LabModelResult) => {
+              const valDef = m.validation_at_default ?? m.validation_curve[m.default_index];
+              const testDef = m.test_at_default ?? m.test_at_threshold ?? m.test_curve?.[m.default_index] ?? null;
+              const valAcc = pointAccuracy(valDef);
+              const testAcc = pointAccuracy(testDef);
+              const stab = m.stability;
+              const isBest = m.key === results.best_model;
+              return (
+                <tbody key={m.key} className={`lab-compare-group ${isBest ? "is-best" : ""}`}>
+                  <tr className="lab-compare-val">
+                    <td rowSpan={2} className="lab-compare-model">
+                      <div>
+                        <strong>{m.name}</strong>
+                        {isBest && <span className="badge badge-blue lab-best">PR-AUC Validation tertinggi</span>}
+                      </div>
+                      <div className="lab-compare-meta">
+                        <span className={`lab-kind lab-kind-${m.kind}`}>{kindLabel(m.kind)}</span>
+                        <span className="small muted">{num(m.seconds, 1)} s · {num(valDef.flagged_per_10k, 0)} / 10.000 ditandai</span>
+                      </div>
+                    </td>
+                    <td><span className="lab-part-pill lab-part-val">Validation ({valPctLabel})</span></td>
+                    <td className="num mono">{dec(m.validation_ranking.average_precision)}</td>
+                    <td className="num mono">{pct(valDef.precision)}</td>
+                    <td className="num mono">{pct(valDef.recall)}</td>
+                    <td className="num mono">{pct(valDef.f1)}</td>
+                    <td className="num mono">{pct(valAcc)}</td>
+                    <td rowSpan={2} className="lab-stability-cell">
+                      {stab ? (
+                        <div className="lab-stability">
+                          <span className={`badge ${stabilityBadgeClass(stab.status)}`}>{stab.label}</span>
+                          <span className="lab-delta mono">Δ F1: {signedPp(stab.delta_f1)}</span>
+                          <span className="lab-delta mono">Δ PR-AUC: {signedDec(stab.delta_pr_auc)}</span>
+                        </div>
+                      ) : (
+                        <span className="small muted">–</span>
+                      )}
+                    </td>
+                  </tr>
+                  <tr className="lab-compare-test">
+                    <td><span className="lab-part-pill lab-part-test">Testing ({testPctLabel})</span></td>
+                    <td className="num mono">{dec(m.test_ranking?.average_precision)}</td>
+                    <td className="num mono">{pct(testDef?.precision)}</td>
+                    <td className="num mono">{pct(testDef?.recall)}</td>
+                    <td className="num mono">{pct(testDef?.f1)}</td>
+                    <td className="num mono">{pct(testAcc)}</td>
+                  </tr>
+                </tbody>
+              );
+            })}
           </table>
         </div>
         <p className="small muted lab-footnote">
-          Ketepatan dan cakupan memakai batas awal masing-masing model pada data pembanding. AP membantu mengurutkan model;
-          hasil uji akhir hanya dibuka untuk satu pasangan model dan batas penandaan. Percobaan {formatDateTime(run.created_at)} · {num(run.seconds, 1)} detik.
+          Threshold default dipilih berdasarkan <strong>F1-Score</strong> tertinggi pada <strong>Validation ({valPctLabel})</strong> lalu diterapkan identik ke <strong>Testing ({testPctLabel})</strong>.
+          Delta positif (<code>Val − Test &gt; 0</code>) menunjukkan penurunan skor pada Testing; penurunan ≥ 10 pp ditandai sebagai indikasi overfitting.
+          Percobaan {formatDateTime(run.created_at)} · {num(run.seconds, 1)} detik.
         </p>
         {results.positive_category_coverage?.train && (
           <p className="notice lab-note">
-            Contoh positif yang tersedia untuk belajar: {Object.entries(results.positive_category_coverage.train).map(([name, count]) => `${categoryName(name)} ${num(count)}`).join(" · ") || "tidak ada kategori"}.
-            {" "}Pada pembanding: {Object.entries(results.positive_category_coverage.validation ?? {}).map(([name, count]) => `${categoryName(name)} ${num(count)}`).join(" · ") || "tidak ada kategori"}.
+            Sebaran positif per jenis kasus — Training ({trainPctLabel}): {Object.entries(results.positive_category_coverage.train).map(([name, count]) => `${categoryName(name)} ${num(count)}`).join(" · ") || "tidak ada"}.
+            {" "}Validation ({valPctLabel}): {Object.entries(results.positive_category_coverage.validation ?? {}).map(([name, count]) => `${categoryName(name)} ${num(count)}`).join(" · ") || "tidak ada"}.
+            {results.positive_category_coverage.test && (
+              <>{" "}Testing ({testPctLabel}): {Object.entries(results.positive_category_coverage.test).map(([name, count]) => `${categoryName(name)} ${num(count)}`).join(" · ") || "tidak ada"}.</>
+            )}
           </p>
         )}
         {categories.length > 0 && (
@@ -865,7 +1045,7 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
             <table className="table lab-categories">
               <thead>
                 <tr>
-                  <th>Jenis kasus pada pembanding · batas awal</th>
+                  <th>Jenis kasus (Validation {valPctLabel} · threshold default)</th>
                   {results.models.map((m) => <th key={m.key} className="num">{m.name}</th>)}
                 </tr>
               </thead>
@@ -875,9 +1055,11 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
                     <td>{categoryName(category)}<small className="lab-category-code mono">{category}</small></td>
                     {results.models.map((m) => {
                       const c = m.validation_by_category?.find((x) => x.category === category);
+                      const tc = m.test_by_category?.find((x) => x.category === category);
                       return (
                         <td key={m.key} className="num">
-                          {c ? `${num(c.caught)} / ${num(c.positives)} tertangkap` : "–"}
+                          {c ? `${num(c.caught)} / ${num(c.positives)}` : "–"}
+                          {tc && <small className="lab-category-code">Test: {num(tc.caught)} / {num(tc.positives)}</small>}
                         </td>
                       );
                     })}
@@ -889,7 +1071,7 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
         )}
         <details className="lab-features-used">
           <summary>
-            Lihat {results.features.used.length} indikator yang dipakai
+            Lihat {results.features.used.length} fitur yang dipakai
             {results.features.unusable.length > 0 && ` · ${results.features.unusable.length} tidak tersedia pada contoh ini`}
           </summary>
           <p className="small">
@@ -906,14 +1088,14 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
       <section className="card lab-section" aria-labelledby="lab-threshold">
         <div className="section-head">
           <div>
-            <span className="section-kicker">LANGKAH 4 · BATAS PENANDAAN</span>
-            <h2 id="lab-threshold">Tentukan kapan hasil perlu ditinjau</h2>
+            <span className="section-kicker">LANGKAH 4 · THRESHOLD &amp; CONFUSION MATRIX</span>
+            <h2 id="lab-threshold">Atur threshold &amp; inspeksi Confusion Matrix</h2>
             <p>
-              Batas penandaan (threshold) adalah skor minimum untuk menandai hasil. Menurunkannya dapat menambah hasil yang ditandai;
-              menaikkannya dapat melewatkan lebih banyak contoh positif. Pilih menggunakan hasil pembanding di bawah.
+              Threshold adalah skor minimum untuk menandai transaksi. Menurunkannya menaikkan Recall namun dapat menambah False Positive (FP);
+              menaikkannya menaikkan Precision namun dapat menambah False Negative (FN).
             </p>
           </div>
-          <div className="lab-model-tabs" role="group" aria-label="Pilih model yang dibandingkan">
+          <div className="lab-model-tabs" role="group" aria-label="Pilih algoritma untuk diinspeksi">
             {results.models.map((m) => (
               <button
                 key={m.key}
@@ -930,20 +1112,20 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
         </div>
         <div className="lab-threshold-layout">
           <div>
-            <CurveChart curve={model.validation_curve} index={index} defaultIndex={model.default_index} />
+            <CurveChart curve={model.validation_curve} index={safeIndex} defaultIndex={model.default_index} />
             <div className="lab-legend small">
-              <span className="lab-legend-precision">Ketepatan</span>
-              <span className="lab-legend-recall">Cakupan</span>
-              <span className="lab-legend-default">Saran awal (F1 tertinggi)</span>
+              <span className="lab-legend-precision">Precision</span>
+              <span className="lab-legend-recall">Recall</span>
+              <span className="lab-legend-default">Threshold default (F1-Score tertinggi · Validation)</span>
             </div>
             <label className="lab-slider">
-              Batas penandaan: {threshold(point.threshold)} · pilihan {index + 1} dari {model.validation_curve.length}
+              Threshold: {threshold(point.threshold)} · titik {safeIndex + 1} dari {model.validation_curve.length}
               <input
                 type="range"
                 min={0}
                 max={model.validation_curve.length - 1}
                 step={1}
-                value={index}
+                value={safeIndex}
                 disabled={locked || save.isPending}
                 onChange={(event) => {
                   setIndex(Number(event.target.value));
@@ -953,41 +1135,52 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
             </label>
             <div className="lab-slider-actions">
               <button type="button" className="button-secondary" disabled={locked || save.isPending} onClick={() => setIndex(model.default_index)}>
-                Gunakan saran awal
+                Gunakan threshold default
               </button>
             </div>
           </div>
           <div className="lab-metrics">
             <div className="lab-metric">
-              <span>Ketepatan penandaan</span>
+              <span>Precision · Validation ({valPctLabel})</span>
               <strong>{pct(point.precision)}</strong>
-              <small>hasil ditandai yang cocok dengan label positif</small>
+              <small>Testing ({testPctLabel}): {pct(testPoint?.precision)}</small>
             </div>
             <div className="lab-metric">
-              <span>Cakupan kasus positif</span>
+              <span>Recall · Validation ({valPctLabel})</span>
               <strong>{pct(point.recall)}</strong>
-              <small>dari kasus positif, yang tertangkap</small>
+              <small>Testing ({testPctLabel}): {pct(testPoint?.recall)}</small>
             </div>
             <div className="lab-metric">
-              <span>Ditandai per 10.000 transaksi</span>
-              <strong>{num(point.flagged_per_10k, 0)}</strong>
-              <small>perkiraan jumlah transaksi untuk ditinjau</small>
+              <span>F1-Score · Validation ({valPctLabel})</span>
+              <strong>{pct(point.f1)}</strong>
+              <small>Testing ({testPctLabel}): {pct(testPoint?.f1)}</small>
             </div>
-            <p className="lab-plain">
-              Dari <strong>{num(point.flagged)}</strong> transaksi yang ditandai pada pembanding, <strong>{num(point.tp)}</strong> berlabel
-              positif dan <strong>{num(point.fp)}</strong> berlabel normal menurut review. Ada <strong>{num(point.fn)}</strong> contoh positif yang terlewat.
-            </p>
-            {!!model.validation_category_curve?.[index]?.length && (
-              <div className="small">
-                <strong>Kasus yang ditemukan pada batas ini · pembanding</strong>
-                {model.validation_category_curve[index].map((c) => (
-                  <p key={c.category}>{categoryName(c.category)}: {num(c.caught)} / {num(c.positives)} positif ditemukan.</p>
+            <div className="lab-metric">
+              <span>Accuracy · Validation ({valPctLabel})</span>
+              <strong>{pct(pointAccuracy(point))}</strong>
+              <small>Testing ({testPctLabel}): {pct(pointAccuracy(testPoint))}</small>
+            </div>
+            <div className="lab-metric">
+              <span>PR-AUC · Validation ({valPctLabel})</span>
+              <strong>{dec(model.validation_ranking.average_precision)}</strong>
+              <small>Testing ({testPctLabel}): {dec(model.test_ranking?.average_precision)}</small>
+            </div>
+            <div className="lab-metric">
+              <span>Ditandai / 10.000 transaksi</span>
+              <strong>{num(point.flagged_per_10k, 0)}</strong>
+              <small>Testing ({testPctLabel}): {num(testPoint?.flagged_per_10k, 0)}</small>
+            </div>
+            {!!model.validation_category_curve?.[safeIndex]?.length && (
+              <div className="small lab-plain">
+                <strong>Kasus tertangkap pada threshold ini (Validation {valPctLabel})</strong>
+                {model.validation_category_curve[safeIndex].map((c) => (
+                  <p key={c.category}>{categoryName(c.category)}: {num(c.caught)} / {num(c.positives)} positif tertangkap.</p>
                 ))}
               </div>
             )}
             {model.top_features.length > 0 && (
               <div className="lab-top-features">
-                <h3>Informasi yang paling dipakai model</h3>
+                <h3>Fitur paling berpengaruh ({model.name})</h3>
                 <ol>
                   {model.top_features.slice(0, 5).map((f) => (
                     <li key={f.feature} title={featureExplanation(f.feature)}>
@@ -1001,9 +1194,30 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
             )}
             {model.kind === "unsupervised" && (
               <p className="notice lab-note">
-                Isolation Forest mempelajari pola tanpa jawaban acuan. Label hanya dipakai untuk memilih saran batas dan membandingkan hasilnya.
+                Isolation Forest mempelajari pola tanpa label saat training. Label hanya dipakai untuk mengevaluasi dan memilih threshold default pada Validation.
               </p>
             )}
+          </div>
+        </div>
+
+        <div className="lab-cm-section">
+          <div className="lab-cm-section-head">
+            <h3>Confusion Matrix 2×2 — {model.name}</h3>
+            <span className="small muted">Perbandingan langsung pada threshold {threshold(point.threshold)}</span>
+          </div>
+          <div className="lab-cm-grid">
+            <ConfusionMatrixCard
+              title={`Validation (${valPctLabel})`}
+              tone="validation"
+              point={point}
+              ranking={model.validation_ranking}
+            />
+            <ConfusionMatrixCard
+              title={`Testing (${testPctLabel})`}
+              tone="test"
+              point={testPoint}
+              ranking={model.test_ranking}
+            />
           </div>
         </div>
       </section>
@@ -1013,25 +1227,31 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
           <div>
             <span className="section-kicker">LANGKAH 5</span>
             <h2 id="lab-step-5">Simpan satu pilihan untuk ditinjau</h2>
-            <p>Model dan batas pilihan Anda disimpan sebagai rancangan. Penanggung jawab kepatuhan (MLRO) perlu menyetujuinya sebelum dipakai pada transaksi baru.</p>
+            <p>Model dan threshold pilihan Anda disimpan sebagai rancangan (DRAFT). Penanggung jawab kepatuhan (MLRO) perlu menyetujuinya sebelum dipakai pada transaksi baru.</p>
           </div>
         </div>
         <div className="lab-save">
           <dl className="facts">
-            <dt>Model</dt>
+            <dt>Algoritma</dt>
             <dd>{model.name} · {kindLabel(model.kind)}</dd>
-            <dt>Batas penandaan</dt>
-            <dd className="mono">{threshold(point.threshold)}{index === model.default_index ? " (saran awal)" : ""}</dd>
-            <dt>Pada pembanding</dt>
-            <dd>ketepatan {pct(point.precision)} · cakupan {pct(point.recall)} · {num(point.flagged_per_10k, 0)} ditandai / 10.000 transaksi</dd>
+            <dt>Threshold</dt>
+            <dd className="mono">{threshold(point.threshold)}{safeIndex === model.default_index ? " (threshold default)" : ""}</dd>
+            <dt>Validation ({valPctLabel})</dt>
+            <dd>
+              PR-AUC {dec(model.validation_ranking.average_precision)} · Precision {pct(point.precision)} · Recall {pct(point.recall)} · F1-Score {pct(point.f1)} · Accuracy {pct(pointAccuracy(point))}
+            </dd>
+            <dt>Testing ({testPctLabel})</dt>
+            <dd>
+              PR-AUC {dec(model.test_ranking?.average_precision)} · Precision {pct(testPoint?.precision)} · Recall {pct(testPoint?.recall)} · F1-Score {pct(testPoint?.f1)} · Accuracy {pct(pointAccuracy(testPoint))}
+            </dd>
             <dt>Contoh sumber</dt>
             <dd>{run.dataset_name}</dd>
           </dl>
-          <p className="notice lab-note">Menyimpan akan mengunci pilihan ini dan membuka satu hasil uji akhir. Sesudahnya model, batas, dan pelatihan pada file yang sama tidak dapat diganti. Skor model bukan persentase kemungkinan fraud.</p>
+          <p className="notice lab-note">Menyimpan akan mengunci pilihan model dan threshold ini sebagai versi DRAFT untuk persetujuan MLRO. Skor model bukan persentase kemungkinan fraud.</p>
           {canWrite && (
             <button type="button" onClick={() => save.mutate()} disabled={save.isPending || locked}>
               <Icon name="check" size={16} />
-              {save.isPending ? "Mengunci pilihan & menguji..." : locked ? "Pilihan akhir sudah dikunci" : "Kunci pilihan & simpan rancangan"}
+              {save.isPending ? "Mengunci pilihan & menyimpan..." : locked ? "Pilihan akhir sudah dikunci" : "Kunci pilihan & simpan rancangan"}
             </button>
           )}
           {save.error && <p className="error" role="alert">{errorMessage(save.error)}</p>}
@@ -1042,11 +1262,11 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
                 <span className="mono">{saved.version}</span> <span className="badge badge-amber">{saved.state}</span>
               </p>
               <p>
-                Hasil <strong>uji akhir</strong> pada batas ini: ketepatan {pct(saved.test.precision)} · cakupan{" "}
-                {pct(saved.test.recall)} · {num(saved.test.flagged_per_10k, 0)} ditandai / 10.000 transaksi.
+                <strong>Testing ({testPctLabel}):</strong> PR-AUC {dec(saved.test_ranking?.average_precision)} · Precision {pct(saved.test.precision)} · Recall{" "}
+                {pct(saved.test.recall)} · F1-Score {pct(saved.test.f1)} · Accuracy {pct(pointAccuracy(saved.test))} · {num(saved.test.flagged_per_10k, 0)} ditandai / 10.000 transaksi.
               </p>
               <p className="small muted">
-                Rancangan belum dipakai memeriksa transaksi baru. Selanjutnya analis mengajukannya, penanggung jawab lain menyetujui
+                Rancangan belum dipakai memeriksa transaksi baru. Selanjutnya analis mengajukannya, MLRO menyetujui
                 (langkah 6), lalu petugas data mengunggah transaksi baru (langkah 7).
               </p>
               <div className="lab-saved-links">
@@ -1061,9 +1281,11 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
           )}
           {final && (
             <div className="lab-saved" role="status">
-              <strong>Uji akhir sudah dikunci · {final.version}</strong>
-              <p>Ketepatan {pct(final.at_threshold.precision)} · cakupan {pct(final.at_threshold.recall)} · {num(final.at_threshold.flagged_per_10k)} ditandai / 10.000 transaksi.</p>
-              {final.by_category?.map((c) => <p key={c.category} className="small">{categoryName(c.category)}: {num(c.caught)} / {num(c.positives)} positif ditemukan.</p>)}
+              <strong>Pilihan akhir tersimpan · {final.version}</strong>
+              <p>
+                Testing ({testPctLabel}): PR-AUC {dec(final.at_threshold.average_precision)} · Precision {pct(final.at_threshold.precision)} · Recall {pct(final.at_threshold.recall)} · F1-Score {pct(final.at_threshold.f1)} · Accuracy {pct(pointAccuracy(final.at_threshold))} · {num(final.at_threshold.flagged_per_10k)} ditandai / 10.000 transaksi.
+              </p>
+              {final.by_category?.map((c) => <p key={c.category} className="small">{categoryName(c.category)}: {num(c.caught)} / {num(c.positives)} positif tertangkap.</p>)}
             </div>
           )}
           {!saved && savedHere.length > 0 && (
@@ -1196,7 +1418,7 @@ export function LabPage() {
               <select value={runId ?? ""} onChange={(event) => setRunId(event.target.value)}>
                 {dataset.data.runs.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {formatDateTime(r.created_at)} · {r.models.length} model · AP tertinggi: {r.best_model}
+                    {formatDateTime(r.created_at)} · {r.models.length} model · PR-AUC Validation tertinggi: {r.best_model}
                   </option>
                 ))}
               </select>

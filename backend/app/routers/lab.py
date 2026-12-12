@@ -22,7 +22,7 @@ from app.core.rbac import require_role
 from app.database import get_db
 from app.ml.lab.features import FEATURE_GROUPS
 from app.ml.lab.mapping import FIELDS, MIN_PER_CLASS, LabDataError
-from app.ml.lab.trainer import MODELS, LabTrainingError
+from app.ml.lab.trainer import EVALUATION_PROTOCOL, MODELS, LabTrainingError
 from app.models.enums import UserRole
 from app.models.lab import LabDataset, LabRun
 from app.models.ml import ModelVersion
@@ -213,10 +213,19 @@ def save_model(
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     card = version.model_card
+    val_card = card.get("validation", {})
+    test_card = card.get("test", {})
+    val_at = val_card.get("at_threshold", {})
+    test_at = test_card.get("at_threshold", {})
     return LabSavedModelOut(
         model_version_id=version.id, version=version.version, state=version.state, threshold=version.threshold,
         model_key=payload.model_key, model_name=card["model"]["algorithm"],
-        validation=card["validation"]["at_threshold"], test=card["test"]["at_threshold"],
+        validation=val_at, test=test_at,
+        accuracy=test_at.get("accuracy"),
+        validation_ranking={"average_precision": val_card.get("average_precision"), "roc_auc": val_card.get("roc_auc")},
+        test_ranking={"average_precision": test_at.get("average_precision", test_card.get("average_precision")),
+                      "roc_auc": test_at.get("roc_auc", test_card.get("roc_auc"))},
+        test_at_threshold=test_at,
         created_at=version.created_at, already_saved=existed,
     )
 
@@ -237,17 +246,26 @@ def _version_out(db: Session, version: ModelVersion, emails: dict, names: dict) 
     successor = db.get(ModelVersion, version.superseded_by) if version.superseded_by else None
     dataset_id = training.get("dataset_id")
     run_id = card.get("lab_run_id")
+    val_card = card.get("validation", {})
+    test_card = card.get("test", {})
+    val_at = val_card.get("at_threshold", {})
+    test_at = test_card.get("at_threshold", {})
     return LabModelVersionOut(
         id=version.id, version=version.version, state=version.state, artefact_type=version.artefact_type,
-        evaluation_state=("REVEALED" if training.get("protocol_version") == "sealed_final_v2"
-                          and card.get("test", {}).get("revealed_once") else "LEGACY_EXPOSED"),
+        evaluation_state=("REVEALED" if training.get("protocol_version") in {"sealed_final_v2", EVALUATION_PROTOCOL}
+                          and test_card.get("revealed_once") else "LEGACY_EXPOSED"),
         model_key=card.get("lab_model_key"), model_name=card.get("model", {}).get("algorithm", version.artefact_type),
         training_kind=card.get("model", {}).get("training_kind", "supervised"), threshold=version.threshold,
         dataset_id=uuid.UUID(dataset_id) if dataset_id else None,
         dataset_name=names.get(dataset_id) or training.get("dataset_name"),
         lab_run_id=uuid.UUID(run_id) if run_id else None,
-        validation=card.get("validation", {}).get("at_threshold", {}),
-        test=card.get("test", {}).get("at_threshold", {}),
+        validation=val_at,
+        test=test_at,
+        accuracy=test_at.get("accuracy", test_card.get("accuracy")),
+        validation_ranking={"average_precision": val_card.get("average_precision"), "roc_auc": val_card.get("roc_auc")},
+        test_ranking={"average_precision": test_at.get("average_precision", test_card.get("average_precision")),
+                      "roc_auc": test_at.get("roc_auc", test_card.get("roc_auc"))},
+        test_at_threshold=test_at,
         created_by_email=emails.get(version.created_by), submitted_by_email=emails.get(version.submitted_by),
         approved_by_email=emails.get(version.approved_by), approved_at=version.approved_at,
         superseded_by_version=successor.version if successor else None, created_at=version.created_at,

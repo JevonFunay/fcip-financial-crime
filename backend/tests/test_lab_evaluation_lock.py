@@ -66,10 +66,11 @@ def test_day_only_observation_is_not_available_before_exact_later_same_day():
 def test_test_targets_cannot_change_fit_selection_or_comparison(monkeypatch):
     raw = read_csv_bytes(make_dataset(1200, defects=False))
     mapped = apply_mapping(raw, mapping_for(raw))
-    part = chronological_split(mapped.frame, .6)
+    part = chronological_split(mapped.frame, .7)
     original = lab.score
-    # Train code must score only train/validation. Final evaluation uses a
-    # separate service call after the immutable choice has been flushed.
+    # Open comparison evaluates both validation and test per algorithm, but test
+    # labels and categories must NEVER influence model fitting, thresholds, or
+    # validation metrics.
     from app.ml.lab import trainer
     observed_lengths = []
 
@@ -79,23 +80,25 @@ def test_test_targets_cannot_change_fit_selection_or_comparison(monkeypatch):
 
     monkeypatch.setattr(trainer, "score", observed_score)
     first = train_run(mapped.frame, mapped.labels, mapped.categories, feature_groups=GROUPS,
-                      model_keys=["logistic_regression"], train_share=.6)
+                      model_keys=["logistic_regression"], train_share=.7)
     altered = mapped.labels.copy()
-    altered[part == "test"] = 0  # Single-class test is not a pre-reveal gate.
+    altered[part == "test"] = 0  # Single-class test must still evaluate gracefully without failing.
     changed_categories = mapped.categories.copy()
     changed_categories.loc[part == "test"] = "HELDOUT_ONLY_SECRET"
     second = train_run(mapped.frame, altered, changed_categories, feature_groups=GROUPS,
-                       model_keys=["logistic_regression"], train_share=.6)
+                       model_keys=["logistic_regression"], train_share=.7)
     assert first.models[0].model_text == second.models[0].model_text
     assert first.models[0].thresholds == second.models[0].thresholds
-    assert first.models[0].test_curve == second.models[0].test_curve == []
-    for outcome in (first, second):
-        summary = outcome.results["models"][0]
-        assert "test" not in summary and "test_by_category" not in summary
-        assert "positive_rate_test" not in outcome.results
-        assert "positives" not in outcome.results["split"]["test"]
-        assert "HELDOUT_ONLY_SECRET" not in json.dumps(outcome.results)
-    assert observed_lengths == [int((part == "validation").sum())] * 2
+    assert first.results["models"][0]["validation_curve"] == second.results["models"][0]["validation_curve"]
+    assert first.results["models"][0]["validation_ranking"] == second.results["models"][0]["validation_ranking"]
+    assert first.results["models"][0]["default_index"] == second.results["models"][0]["default_index"]
+    assert len(first.models[0].test_curve) == len(first.models[0].thresholds)
+    assert first.results["models"][0]["test_ranking"]["average_precision"] is not None
+    assert first.results["models"][0]["test_at_threshold"]["accuracy"] is not None
+    assert second.results["models"][0]["test_ranking"]["average_precision"] is None
+    assert second.results["models"][0]["stability"]["status"] == "INSUFFICIENT_DATA"
+    assert "positives" in first.results["split"]["test"]
+    assert observed_lengths == [int((part == "validation").sum()), int((part == "test").sum())] * 2
 
 
 def test_supervised_fit_refuses_validation_pattern_missing_from_train():
@@ -124,12 +127,17 @@ def _upload_and_train(client, headers, *, content=None, model_keys=None):
     return dataset, mapped.json()["mapping"], config, trained.json(), payload
 
 
-def test_source_gate_hides_test_and_refuses_alternative_choices(client, auth_headers, db):
+def test_source_gate_exposes_test_comparison_and_refuses_alternative_choices(client, auth_headers, db):
     headers = auth_headers(UserRole.ROLE_ANALYST)
     dataset, mapping, config, run, payload = _upload_and_train(client, headers, model_keys=["logistic_regression", "lightgbm"])
     assert run["evaluation"]["state"] == "SEALED"
-    assert "test" not in run["results"]["models"][0]
-    assert "positives" not in run["results"]["split"]["test"]
+    for candidate in run["results"]["models"]:
+        assert "test_ranking" in candidate
+        assert "test_at_default" in candidate
+        assert "test_at_threshold" in candidate
+        assert "stability" in candidate
+        assert candidate["test_at_threshold"]["accuracy"] is not None
+    assert "positives" in run["results"]["split"]["test"]
     # A second development run uses exactly the same source/mapping/split.
     another = client.post(f"/lab/datasets/{dataset['id']}/runs", headers=headers, json=config)
     assert another.status_code == 201, another.text
@@ -139,6 +147,7 @@ def test_source_gate_hides_test_and_refuses_alternative_choices(client, auth_hea
     saved = client.post(f"/lab/runs/{run['id']}/save", headers=headers, json=chosen)
     assert saved.status_code == 200, saved.text
     assert saved.json()["test"]["rows"] > 0
+    assert saved.json()["accuracy"] == pytest.approx(saved.json()["test"]["accuracy"])
     again = client.post(f"/lab/runs/{run['id']}/save", headers=headers, json=chosen)
     assert again.status_code == 200 and again.json()["already_saved"]
     assert client.post(f"/lab/runs/{run['id']}/save", headers=headers,
@@ -148,7 +157,7 @@ def test_source_gate_hides_test_and_refuses_alternative_choices(client, auth_hea
     shown = client.get(f"/lab/runs/{another.json()['id']}", headers=headers).json()
     assert shown["evaluation"]["state"] == "REVEALED"
     assert shown["evaluation"]["selected_final"]["version"] == saved.json()["version"]
-    assert all("test" not in candidate for candidate in shown["results"]["models"])
+    assert all("test_ranking" in candidate for candidate in shown["results"]["models"])
     version = db.get(ModelVersion, saved.json()["model_version_id"])
     assert version.model_card["training_data"]["mapping_snapshot"] == mapping
     assert version.model_card["training_data"]["mapping_sha256"] == run["config"]["mapping_sha256"]
@@ -292,9 +301,8 @@ def test_migration_marks_old_runs_exposed_without_changing_saved_model_state(
     shown = client.get(f"/lab/runs/{run_id}", headers=headers)
     assert shown.status_code == 200, shown.text
     assert shown.json()["evaluation"]["state"] == "LEGACY_EXPOSED"
-    assert "test" not in shown.json()["results"]["models"][0]
-    assert "positive_rate_test" not in shown.json()["results"]
-    assert "positives" not in shown.json()["results"]["split"]["test"]
+    assert shown.json()["results"]["models"][0]["test"] == {"precision": 1.0}
+    assert shown.json()["results"]["split"]["test"]["positives"] == 10
     saved = client.post(f"/lab/runs/{run_id}/save", headers=headers,
                         json={"model_key": "logistic_regression", "threshold_index": 0})
     assert saved.status_code == 200 and saved.json()["already_saved"]

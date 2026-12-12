@@ -139,7 +139,21 @@ export interface LabCurvePoint {
   precision: number | null;
   recall: number | null;
   f1: number;
+  accuracy?: number | null;
   flagged_per_10k: number;
+}
+
+export interface LabRanking {
+  average_precision: number | null;
+  roc_auc: number | null;
+}
+
+export interface LabStability {
+  delta_f1: number | null;
+  delta_pr_auc: number | null;
+  delta_accuracy: number | null;
+  status: "STABLE" | "MODERATE_DRIFT" | "OVERFIT_RISK" | "INSUFFICIENT_DATA";
+  label: string;
 }
 
 export interface LabTestResult extends LabCurvePoint {
@@ -154,10 +168,18 @@ export interface LabModelResult {
   description: string;
   seconds: number;
   default_index: number;
-  validation_ranking: { average_precision: number | null; roc_auc: number | null };
+  validation_ranking: LabRanking;
+  validation_at_default?: LabCurvePoint;
   validation_curve: LabCurvePoint[];
   validation_by_category?: { category: string; positives: number; caught: number }[] | null;
   validation_category_curve?: { category: string; positives: number; caught: number }[][] | null;
+  test_ranking?: LabRanking | null;
+  test_at_default?: LabCurvePoint | null;
+  test_at_threshold?: LabCurvePoint | null;
+  test_curve?: LabCurvePoint[] | null;
+  test_by_category?: { category: string; positives: number; caught: number }[] | null;
+  test_category_curve?: { category: string; positives: number; caught: number }[][] | null;
+  stability?: LabStability | null;
   top_features: { feature: string; share: number; direction: string | null; definition: string }[];
 }
 
@@ -169,7 +191,11 @@ export interface LabSplitPart {
 }
 
 export interface LabRunResults {
-  protocol: Record<string, unknown> & { train_share: number };
+  protocol: Record<string, unknown> & {
+    train_share: number;
+    validation_share?: number;
+    test_share?: number;
+  };
   split: { train: LabSplitPart; validation: LabSplitPart; test: LabSplitPart };
   features: {
     requested_groups: string[];
@@ -179,7 +205,11 @@ export interface LabRunResults {
     feature_seconds: number;
   };
   models: LabModelResult[];
-  positive_category_coverage?: { train?: Record<string, number>; validation?: Record<string, number> };
+  positive_category_coverage?: {
+    train?: Record<string, number>;
+    validation?: Record<string, number>;
+    test?: Record<string, number>;
+  };
   best_model: string;
   seconds: number;
 }
@@ -206,6 +236,10 @@ export interface LabSavedModel {
   model_name: string;
   validation: LabCurvePoint;
   test: LabCurvePoint;
+  accuracy?: number | null;
+  validation_ranking?: LabRanking;
+  test_ranking?: LabRanking;
+  test_at_threshold?: LabCurvePoint;
   created_at: string;
   already_saved: boolean;
 }
@@ -236,6 +270,10 @@ export interface LabModelVersion {
   lab_run_id: string | null;
   validation: Partial<LabCurvePoint>;
   test: Partial<LabCurvePoint>;
+  accuracy?: number | null;
+  validation_ranking?: LabRanking;
+  test_ranking?: LabRanking;
+  test_at_threshold?: Partial<LabCurvePoint>;
   created_by_email: string | null;
   submitted_by_email: string | null;
   approved_by_email: string | null;

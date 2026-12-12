@@ -90,7 +90,34 @@ class LabDatasetOut(BaseModel):
 class LabRunIn(BaseModel):
     feature_groups: list[str] = Field(min_length=1)
     models: list[str] = Field(min_length=1)
-    train_share: float = Field(0.6, ge=0.5, le=0.8)
+    train_share: float = Field(0.7, ge=0.5, le=0.8)
+
+
+class LabCurvePointOut(BaseModel):
+    threshold: float
+    tp: int
+    fp: int
+    fn: int
+    tn: int
+    flagged: int
+    precision: float | None = None
+    recall: float | None = None
+    f1: float
+    accuracy: float | None = None
+    flagged_per_10k: float
+
+
+class LabRankingOut(BaseModel):
+    average_precision: float | None = None
+    roc_auc: float | None = None
+
+
+class LabStabilityOut(BaseModel):
+    delta_f1: float | None = None
+    delta_pr_auc: float | None = None
+    delta_accuracy: float | None = None
+    status: Literal["STABLE", "MODERATE_DRIFT", "OVERFIT_RISK", "INSUFFICIENT_DATA"]
+    label: str
 
 
 class LabSavedVersion(BaseModel):
@@ -126,6 +153,10 @@ class LabSavedModelOut(BaseModel):
     model_name: str
     validation: dict
     test: dict
+    accuracy: float | None = None
+    validation_ranking: dict = Field(default_factory=dict)
+    test_ranking: dict = Field(default_factory=dict)
+    test_at_threshold: dict = Field(default_factory=dict)
     created_at: datetime
     already_saved: bool
 
@@ -155,6 +186,10 @@ class LabModelVersionOut(BaseModel):
     lab_run_id: uuid.UUID | None
     validation: dict
     test: dict
+    accuracy: float | None = None
+    validation_ranking: dict = Field(default_factory=dict)
+    test_ranking: dict = Field(default_factory=dict)
+    test_at_threshold: dict = Field(default_factory=dict)
     created_by_email: str | None
     submitted_by_email: str | None
     approved_by_email: str | None

@@ -110,21 +110,37 @@ def test_training_compares_models_and_keeps_test_out_of_threshold_choice() -> No
     raw = read_csv_bytes(make_dataset(3000, defects=False))
     mapped = apply_mapping(raw, mapping_for(raw))
     outcome = train_run(mapped.frame, mapped.labels, mapped.categories, feature_groups=ALL_GROUPS,
-                        model_keys=ALL_MODELS, train_share=0.6)
+                        model_keys=ALL_MODELS, train_share=0.7)
     results = outcome.results
     assert [m["key"] for m in results["models"]] == ALL_MODELS
     assert results["best_model"] in ALL_MODELS
+    assert results["protocol"]["train_share"] == pytest.approx(0.7)
+    assert results["protocol"]["validation_share"] == pytest.approx(0.15)
+    assert results["protocol"]["test_share"] == pytest.approx(0.15)
+    assert "positives" in results["split"]["test"]
     for summary, model in zip(results["models"], outcome.models):
         curve = summary["validation_curve"]
-        assert len(curve) == len(model.thresholds)
-        assert model.test_curve == []
+        test_curve = summary["test_curve"]
+        assert len(curve) == len(model.thresholds) == len(test_curve) == len(model.test_curve)
         assert [p["threshold"] for p in curve] == sorted(p["threshold"] for p in curve)
-        # The default threshold is the validation max-F1 point.
-        assert curve[summary["default_index"]]["f1"] == pytest.approx(max(p["f1"] for p in curve))
-        assert "test" not in summary and "test_by_category" not in summary
-        assert "test_curve" not in summary  # never shipped with the comparison
+        # The default threshold is strictly the validation max-F1 point.
+        default_idx = summary["default_index"]
+        assert curve[default_idx]["f1"] == pytest.approx(max(p["f1"] for p in curve))
+        assert summary["validation_at_default"] == curve[default_idx]
+        assert summary["test_at_default"] == test_curve[default_idx]
+        assert summary["test_at_threshold"] == test_curve[default_idx]
+        assert "average_precision" in summary["test_ranking"] and "roc_auc" in summary["test_ranking"]
+        for pt in (summary["validation_at_default"], summary["test_at_default"]):
+            total = pt["tp"] + pt["fp"] + pt["fn"] + pt["tn"]
+            assert pt["accuracy"] == pytest.approx((pt["tp"] + pt["tn"]) / total)
+        stability = summary["stability"]
+        assert stability["status"] in {"STABLE", "MODERATE_DRIFT", "OVERFIT_RISK", "INSUFFICIENT_DATA"}
+        assert stability["delta_f1"] == pytest.approx(
+            round(summary["validation_at_default"]["f1"] - summary["test_at_default"]["f1"], 4)
+        )
     lightgbm = next(m for m in results["models"] if m["key"] == "lightgbm")
     assert lightgbm["validation_ranking"]["average_precision"] > 0.5  # the planted signal is learnable
+    assert lightgbm["test_ranking"]["average_precision"] > 0.5
     assert results["features"]["unusable"]  # e.g. login attempts are absent from this dataset
 
 
@@ -163,12 +179,19 @@ def test_lab_api_flow_saves_a_draft_model_version(
     assert mapped.status_code == 200, mapped.text
     assert mapped.json()["status"] == "MAPPED" and mapped.json()["validation"]["ready"]
 
+    # Omitting train_share uses the 70/15/15 default (train_share=0.7).
     trained = client.post(f"/lab/datasets/{dataset['id']}/runs", headers=analyst,
-                          json={"feature_groups": ALL_GROUPS, "models": ALL_MODELS, "train_share": 0.6})
+                          json={"feature_groups": ALL_GROUPS, "models": ALL_MODELS})
     assert trained.status_code == 201, trained.text
     run = trained.json()
+    assert run["config"]["train_share"] == pytest.approx(0.7)
+    assert run["results"]["protocol"]["validation_share"] == pytest.approx(0.15)
+    assert run["results"]["protocol"]["test_share"] == pytest.approx(0.15)
     assert run["saved_versions"] == []
     model = next(m for m in run["results"]["models"] if m["key"] == "lightgbm")
+    assert model["test_ranking"]["average_precision"] is not None
+    assert model["test_at_threshold"]["accuracy"] is not None
+    assert model["stability"]["status"] in {"STABLE", "MODERATE_DRIFT", "OVERFIT_RISK", "INSUFFICIENT_DATA"}
 
     out_of_range = client.post(f"/lab/runs/{run['id']}/save", headers=analyst,
                                json={"model_key": "lightgbm", "threshold_index": 10_000})
@@ -179,6 +202,10 @@ def test_lab_api_flow_saves_a_draft_model_version(
     body = saved.json()
     assert body["state"] == "DRAFT" and not body["already_saved"]
     assert body["validation"] == model["validation_curve"][model["default_index"]]
+    assert body["accuracy"] == body["test"]["accuracy"]
+    assert body["test_at_threshold"] == body["test"]
+    assert body["test_ranking"]["average_precision"] == pytest.approx(model["test_ranking"]["average_precision"])
+    assert body["validation_ranking"]["average_precision"] == pytest.approx(model["validation_ranking"]["average_precision"])
     again = client.post(f"/lab/runs/{run['id']}/save", headers=analyst,
                         json={"model_key": "lightgbm", "threshold_index": model["default_index"]})
     assert again.json()["already_saved"] and again.json()["version"] == body["version"]
@@ -186,6 +213,12 @@ def test_lab_api_flow_saves_a_draft_model_version(
     version = db.scalar(select(ModelVersion).where(ModelVersion.version == body["version"]))
     assert version.state == RuleState.DRAFT and version.artefact_type == "LAB_LIGHTGBM_TEXT"
     assert version.model_card["training_data"]["file_sha256"] == dataset["file_sha256"]
+    lab_models_resp = client.get("/lab/models", headers=analyst).json()
+    lab_item = next(m for m in lab_models_resp["items"] if m["version"] == body["version"])
+    assert lab_item["accuracy"] == pytest.approx(body["test"]["accuracy"])
+    assert lab_item["test_ranking"]["average_precision"] == pytest.approx(model["test_ranking"]["average_precision"])
+    assert lab_item["validation_ranking"]["average_precision"] == pytest.approx(model["validation_ranking"]["average_precision"])
+    assert lab_item["test_at_threshold"]["accuracy"] == pytest.approx(body["test"]["accuracy"])
     listed = next(m for m in client.get("/ml/models", headers=analyst).json() if m["version"] == body["version"])
     assert listed["training_kind"] == "supervised" and listed["currency"] == "IDR"
     assert listed["validation"]["precision"] == model["validation_curve"][model["default_index"]]["precision"]
