@@ -33,6 +33,7 @@ from app.ml.lab.trainer import LOGISTIC_FORMAT, LOGISTIC_FORMAT_V2, score_lightg
 
 LAB_FEATURE_SET_VERSION = f"lab:{FEATURE_SET_VERSION}"
 UNIT = "FRAUD"
+VALID_UNITS = ("FRAUD", "AML")
 ARTEFACT_LOGISTIC = "LAB_LOGISTIC_JSON"
 ARTEFACT_LIGHTGBM = "LAB_LIGHTGBM_TEXT"
 ARTEFACT_ISOLATION = "LAB_ISOLATION_FOREST_JSON"
@@ -200,16 +201,20 @@ def verify(version) -> list[str]:
         raise ValueError(f"{version.version}: invalid lab model feature registry")
     if not math.isfinite(version.threshold) or not 0 <= version.threshold <= 1:
         raise ValueError(f"{version.version}: lab threshold must be finite and between zero and one")
+    unit = getattr(version, "unit", UNIT)
+    if unit not in VALID_UNITS:
+        raise ValueError(f"{version.version}: unsupported lab unit {unit}")
     vocabulary = context["vocabulary"]
     if definition_hash(version.model_text, features, vocabulary, version.threshold) != version.definition_hash \
             or card.get("definition_hash") != version.definition_hash:
         raise ValueError(f"{version.version}: stored content does not match its definition_hash")
     if (version.feature_set_version != LAB_FEATURE_SET_VERSION or context.get("version") != LAB_FEATURE_SET_VERSION
             or vocabulary.get("feature_set_version") != FEATURE_SET_VERSION
-            or not features or not set(features) <= set(feature_names(UNIT, vocabulary))):
+            or not features or not set(features) <= set(feature_names(unit, vocabulary))):
         raise ValueError(f"{version.version}: incompatible lab feature set")
+    card_unit = card.get("unit") or card.get("model", {}).get("unit") or UNIT
     if (card.get("version") != version.version or card.get("artefact_type") != version.artefact_type
-            or version.unit != UNIT or card["model"].get("threshold") != version.threshold):
+            or card_unit != unit or card["model"].get("threshold") != version.threshold):
         raise ValueError(f"{version.version}: inconsistent model-card semantics")
     vocab_prep = vocabulary.get("preprocessing")
     card_prep = card.get("preprocessing")

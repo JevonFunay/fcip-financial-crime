@@ -37,8 +37,16 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.ml.behavioral.features import build_features
-from app.ml.lab.features import UNIT, definition
-from app.ml.lab.mapping import LabDataError, apply_mapping, map_for_monitoring, read_table_bytes, suggest
+from app.ml.lab.features import UNIT, definition, normalize_context_type
+from app.ml.lab.mapping import (
+    LabDataError,
+    apply_cleansing,
+    apply_mapping,
+    map_for_monitoring,
+    profile_dataset,
+    read_table_bytes,
+    suggest,
+)
 from app.ml.lab.scoring import (
     EXPLANATION_METHOD,
     LAB_ARTEFACTS,
@@ -46,7 +54,18 @@ from app.ml.lab.scoring import (
     SCORE_KIND,
     definition_hash as lab_definition_hash,
 )
-from app.ml.lab.trainer import (EVALUATION_PROTOCOL, MODELS, SEED, chronological_split, point, ranking, score, train_run)
+from app.ml.lab.trainer import (
+    EVALUATION_PROTOCOL,
+    MODELS,
+    SEED,
+    aggregate_aml_units,
+    chronological_split,
+    point,
+    ranking,
+    score,
+    split_for_context,
+    train_run,
+)
 from app.models.account import Account
 from app.models.audit_log import AuditLog
 from app.models.customer import Customer
@@ -97,6 +116,8 @@ def create_dataset(db: Session, *, actor: User, file_name: str, raw_bytes: bytes
         columns=[str(c) for c in frame.columns],
         preview=frame.head(8).to_dict("records"),
         suggestion=suggest(frame),
+        eda_report=profile_dataset(frame),
+        context_type="FRAUD",
         status=LAB_DATASET_UPLOADED,
         uploaded_by=actor.id,
         correlation_id=uuid.uuid4(),
@@ -107,6 +128,7 @@ def create_dataset(db: Session, *, actor: User, file_name: str, raw_bytes: bytes
         # cannot create a new mapping or a new final partition.
         dataset.mapping = deepcopy(protocol.mapping_snapshot)
         dataset.validation = apply_mapping(frame, dataset.mapping).report
+        dataset.eda_report = profile_dataset(frame, dataset.mapping)
         dataset.status = LAB_DATASET_MAPPED
     db.add(dataset)
     db.flush()
@@ -142,13 +164,18 @@ def _protocol(db: Session, checksum: str, *, lock: bool = False) -> LabEvaluatio
 
 def _code_hashes() -> dict:
     app = Path(__file__).resolve().parents[1]
-    names = ("ml/lab/trainer.py", "ml/lab/features.py", "ml/lab/mapping.py", "ml/lab/preprocessing.py",
+    names = ("ml/lab/trainer.py", "ml/lab/features.py", "ml/lab/mapping.py", "ml/lab/preprocessing.py", "ml/lab/readiness.py",
              "ml/behavioral/features.py", "ml/behavioral/transaction_context.py", "ml/behavioral/model.py", "ml/behavioral/standardize.py",
              "services/tabular.py", "services/lab.py")
     return {name: _sha256((app / name).read_bytes()) for name in names}
 
 
-def _split_hash(frame, parts) -> str:
+def _split_hash(frame, parts, context_type: str = "FRAUD") -> str:
+    if normalize_context_type(context_type) == "AML":
+        return _json_hash([
+            [f"{acct}|{ts.isoformat()}", str(part)]
+            for acct, ts, part in zip(frame.account_number, frame.as_of, parts)
+        ])
     return _json_hash([[str(ref), str(part)] for ref, part in zip(frame.transaction_ref, parts)])
 
 
@@ -208,10 +235,11 @@ def map_dataset(db: Session, dataset: LabDataset, mapping: dict, *, actor: User)
         if dataset.mapping == mapping:
             return dataset
     raw, _ = read_table_bytes(dataset.raw_file)
-    mapped = apply_mapping(raw, mapping)
+    mapped = apply_mapping(raw, mapping, cleansing_config=dataset.cleansing_config)
     previous = dataset.status
     dataset.mapping = deepcopy(mapping)
     dataset.validation = mapped.report
+    dataset.eda_report = profile_dataset(raw, mapping)
     dataset.status = LAB_DATASET_MAPPED
     record_transition(db, correlation_id=dataset.correlation_id, actor=actor, object_type=OBJECT_LAB_DATASET,
                       object_id=dataset.id, from_state=previous, to_state=LAB_DATASET_MAPPED,
@@ -221,6 +249,66 @@ def map_dataset(db: Session, dataset: LabDataset, mapping: dict, *, actor: User)
     db.commit()
     db.refresh(dataset)
     return dataset
+
+
+def get_eda(db: Session, dataset: LabDataset) -> dict:
+    """Return cached EDA profile or compute & persist it (including readiness + imbalance when mapped)."""
+    needs_refresh = (
+        dataset.eda_report is None
+        or (dataset.mapping is not None and dataset.eda_report.get("readiness") is None)
+    )
+    if needs_refresh:
+        raw, _ = read_table_bytes(dataset.raw_file)
+        dataset.eda_report = profile_dataset(raw, dataset.mapping)
+        db.commit()
+        db.refresh(dataset)
+    return deepcopy(dataset.eda_report)
+
+
+def save_cleansing(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> tuple[LabDataset, dict, dict]:
+    """Validate, execute, and persist dataset cleansing config (including frozen fill values for monitoring)."""
+    _source_lock(db, dataset.file_sha256)
+    protocol = _protocol(db, dataset.file_sha256, lock=True)
+    if protocol is not None:
+        raise LabConflict("Konfigurasi cleansing sudah dikunci oleh pelatihan; unggah dataset baru untuk cleansing berbeda.")
+    raw, _ = read_table_bytes(dataset.raw_file)
+    clean_input = {
+        "drop_duplicates": bool(config.get("drop_duplicates", False)),
+        "duplicate_subset": config.get("duplicate_subset") or None,
+        "column_actions": {str(k): str(v) for k, v in (config.get("column_actions") or {}).items() if v and v != "none"},
+    }
+    _, cleansing_report = apply_cleansing(raw, clean_input, mapping=dataset.mapping, for_monitoring=False)
+    stored_config = {
+        **clean_input,
+        "fitted_values": cleansing_report["fitted_values"],
+    }
+    dataset.cleansing_config = stored_config
+    if config.get("context_type"):
+        dataset.context_type = normalize_context_type(config["context_type"])
+    if dataset.mapping is not None:
+        mapped = apply_mapping(raw, dataset.mapping, cleansing_config=stored_config)
+        dataset.validation = mapped.report
+    dataset.eda_report = profile_dataset(raw, dataset.mapping)
+    record_transition(
+        db,
+        correlation_id=dataset.correlation_id,
+        actor=actor,
+        object_type=OBJECT_LAB_DATASET,
+        object_id=dataset.id,
+        from_state=dataset.status,
+        to_state=dataset.status,
+        action="LAB_DATASET_CLEANSED",
+        reason=(
+            f"Cleansing saved: {cleansing_report['duplicates_removed']:,} duplicates removed, "
+            f"{cleansing_report['rows_dropped_missing']:,} missing rows dropped, "
+            f"{cleansing_report['cells_imputed']:,} cells imputed"
+        ),
+        details={"cleansing_config": stored_config, "rows_before": cleansing_report["rows_before"],
+                 "rows_after": cleansing_report["rows_after"]},
+    )
+    db.commit()
+    db.refresh(dataset)
+    return dataset, cleansing_report, deepcopy(dataset.eda_report)
 
 
 def train(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> LabRun:
@@ -238,8 +326,12 @@ def train(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> Lab
                                  or protocol.train_share != config["train_share"]):
         raise LabConflict("Pemetaan dan porsi latih sudah dikunci pada protokol sumber ini.")
     started = time.perf_counter()
+    context_type = normalize_context_type(config.get("context_type") or dataset.context_type or "FRAUD")
+    if dataset.context_type != context_type:
+        dataset.context_type = context_type
     raw, _ = read_table_bytes(dataset.raw_file)
-    mapped = apply_mapping(raw, dataset.mapping)
+    cleansing_snapshot = deepcopy(dataset.cleansing_config)
+    mapped = apply_mapping(raw, dataset.mapping, cleansing_config=cleansing_snapshot)
     if not mapped.report["ready"]:
         raise LabConflict("Dataset belum memenuhi syarat minimal baris positif dan negatif.")
     if protocol is None:
@@ -267,19 +359,21 @@ def train(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> Lab
         categorical_encoding=config.get("categorical_encoding", "frequency"),
         scaler=config.get("scaler", "standard"),
         imbalance_strategy=config.get("imbalance_strategy", "class_weight"),
+        context_type=context_type,
     )
     if code_hashes != _code_hashes():
         raise LabConflict("Kode preprocessing berubah selama pelatihan; jalankan ulang dengan versi tetap.")
-    parts = chronological_split(mapped.frame, config["train_share"])
+    parts, split_frame = split_for_context(mapped.frame, config["train_share"], context_type)
     vocabulary = outcome.results["features"]["vocabulary"]
     candidates = [LabModel(model_key=model.key, artefact_type=model.artefact_type,
                            model_text=model.model_text, features=model.features, vocabulary=vocabulary,
                            thresholds=model.thresholds, test_curve=model.test_curve, default_index=model.default_index)
                   for model in outcome.models]
-    snapshot = {**deepcopy(config), "protocol_version": EVALUATION_PROTOCOL,
+    snapshot = {**deepcopy(config), "context_type": context_type, "protocol_version": EVALUATION_PROTOCOL,
                 "source_file_sha256": dataset.file_sha256, "mapping_snapshot": deepcopy(protocol.mapping_snapshot),
-                "mapping_sha256": protocol.mapping_sha256, "validation_snapshot": deepcopy(mapped.report),
-                "split_sha256": _split_hash(mapped.frame, parts), "code_sha256": code_hashes,
+                "mapping_sha256": protocol.mapping_sha256, "cleansing_snapshot": cleansing_snapshot,
+                "validation_snapshot": deepcopy(mapped.report),
+                "split_sha256": _split_hash(split_frame, parts, context_type), "code_sha256": code_hashes,
                 "candidate_sha256": {c.model_key: _candidate_hash(c) for c in candidates}}
     run = LabRun(dataset_id=dataset.id, protocol_id=protocol.id, config=snapshot, results=outcome.results,
                  seconds=round(time.perf_counter() - started, 2), created_by=actor.id,
@@ -316,13 +410,25 @@ def _selected_final(db: Session, run: LabRun, candidate: LabModel, dataset: LabD
     if _candidate_hash(candidate) != run.config["candidate_sha256"][candidate.model_key]:
         raise LabConflict("Artefak kandidat tidak cocok dengan kontrak yang dibekukan.")
     raw, _ = read_table_bytes(dataset.raw_file)
-    mapped = apply_mapping(raw, run.config["mapping_snapshot"])
-    parts = chronological_split(mapped.frame, run.config["train_share"])
-    if _split_hash(mapped.frame, parts) != run.config["split_sha256"]:
+    context_type = normalize_context_type(run.config.get("context_type") or "FRAUD")
+    cleansing_snapshot = run.config.get("cleansing_snapshot")
+    mapped = apply_mapping(raw, run.config["mapping_snapshot"], cleansing_config=cleansing_snapshot)
+    parts, split_frame = split_for_context(mapped.frame, run.config["train_share"], context_type)
+    if _split_hash(split_frame, parts, context_type) != run.config["split_sha256"]:
         raise LabConflict("Batas final tidak cocok dengan snapshot pelatihan.")
-    features = build_features(mapped.frame, UNIT, candidate.vocabulary)
-    order = pd.Series(np.arange(len(mapped.frame)), index=mapped.frame.transaction_ref)
-    features = features.set_index(order.loc[features.transaction_ref].to_numpy()).sort_index()
+    built = build_features(mapped.frame, context_type, candidate.vocabulary)
+    if context_type == "AML":
+        unit_frame, eval_labels, eval_categories, _ = aggregate_aml_units(
+            mapped.frame, mapped.labels, mapped.categories,
+        )
+        built_idx = built.set_index(["account_number", "as_of"])
+        unit_idx = pd.MultiIndex.from_frame(unit_frame[["account_number", "as_of"]])
+        features = built_idx.loc[unit_idx].reset_index(drop=True)
+    else:
+        order = pd.Series(np.arange(len(mapped.frame)), index=mapped.frame.transaction_ref)
+        features = built.set_index(order.loc[built.transaction_ref].to_numpy()).sort_index()
+        eval_labels = mapped.labels
+        eval_categories = mapped.categories
     mask = parts == "test"
     preprocessing = candidate.vocabulary.get("preprocessing") if isinstance(candidate.vocabulary, dict) else None
     values = np.asarray(
@@ -331,12 +437,12 @@ def _selected_final(db: Session, run: LabRun, candidate: LabModel, dataset: LabD
     )
     if values.shape != (int(mask.sum()),) or not np.isfinite(values).all():
         raise LabConflict("Skor final tidak finite atau tidak sejajar dengan observasi.")
-    truth = mapped.labels[mask]
+    truth = eval_labels[mask]
     metrics = {**point(values, truth, threshold), **ranking(values, truth), "rows": len(truth),
                "positives": int(truth.sum())}
     categories = []
-    if mapped.categories is not None:
-        supplied = mapped.categories[mask].to_numpy()
+    if eval_categories is not None:
+        supplied = eval_categories[mask].to_numpy()
         for category in sorted(set(supplied[truth == 1])):
             selected = (truth == 1) & (supplied == category)
             categories.append({"category": category or "(kosong)", "positives": int(selected.sum()),
@@ -380,19 +486,22 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
     db.flush()
     test_point, by_category = _selected_final(db, run, candidate, dataset, threshold)
     spec = MODELS[model_key]
+    context_type = normalize_context_type(run.config.get("context_type") or "FRAUD")
     definition_hash = lab_definition_hash(candidate.model_text, candidate.features, candidate.vocabulary, threshold)
     report = run.config["validation_snapshot"]
     mapping = run.config["mapping_snapshot"]
+    cleansing_snapshot = run.config.get("cleansing_snapshot")
     card = {
         "version": version_name,
         "artefact_type": candidate.artefact_type,
-        "unit": UNIT,
+        "unit": context_type,
+        "context_type": context_type,
         "state": RuleState.DRAFT.value,
         "definition_hash": definition_hash,
         "model": {
             "algorithm": spec["name"], "training_kind": spec["kind"],
             "score_kind": SCORE_KIND[candidate.artefact_type],
-            "explanation_method": EXPLANATION_METHOD[candidate.artefact_type], "unit": UNIT, "threshold": threshold,
+            "explanation_method": EXPLANATION_METHOD[candidate.artefact_type], "unit": context_type, "threshold": threshold,
             "threshold_rule": ("chosen by the lab user on the validation curve"
                                + (" (validation max-F1 default)" if threshold_index == candidate.default_index else "")),
             "default_threshold": float(candidate.thresholds[candidate.default_index]),
@@ -400,7 +509,7 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
         },
         "feature_set": {
             "version": LAB_FEATURE_SET_VERSION, "features": candidate.features,
-            "definitions": {f: definition(f, candidate.vocabulary) for f in candidate.features},
+            "definitions": {f: definition(f, candidate.vocabulary, context_type=context_type) for f in candidate.features},
             "vocabulary": candidate.vocabulary,
         },
         "preprocessing": (deepcopy(candidate.vocabulary.get("preprocessing"))
@@ -409,12 +518,14 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
         "imbalance": deepcopy(run.results.get("imbalance")) if run.results.get("imbalance") is not None else None,
         "training_data": {
             "source": "model_lab", "profile": f"Lab · {dataset.name}", "seed": SEED, "generator_version": "model lab",
+            "context_type": context_type,
             "dataset_id": str(dataset.id), "dataset_name": dataset.name, "file_name": dataset.file_name,
             "file_sha256": dataset.file_sha256, "usable_rows": report.get("usable_rows"),
             "positives": report.get("positives"), "label_column": mapping.get("label_column"),
             "positive_values": mapping.get("positive_values"),
             "fields": mapping.get("fields"), "split": run.results.get("split"),
             "mapping_snapshot": mapping, "mapping_sha256": run.config["mapping_sha256"],
+            "cleansing_snapshot": deepcopy(cleansing_snapshot) if cleansing_snapshot is not None else None,
             "protocol_id": str(protocol.id), "protocol_version": EVALUATION_PROTOCOL,
         },
         # Flat keys, so the existing model cards in the UI show them like any version's validation.
@@ -441,7 +552,7 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
     }
     version = ModelVersion(
         artefact_type=candidate.artefact_type, version=version_name, definition_hash=definition_hash,
-        state=RuleState.DRAFT, created_by=actor.id, unit=UNIT, feature_set_version=LAB_FEATURE_SET_VERSION,
+        state=RuleState.DRAFT, created_by=actor.id, unit=context_type, feature_set_version=LAB_FEATURE_SET_VERSION,
         threshold=threshold, model_text=candidate.model_text, model_card=card, correlation_id=run.correlation_id,
     )
     db.add(version)
@@ -706,8 +817,8 @@ def _ensure_account_proxies(db: Session, accepted) -> int:
     return len(missing)
 
 
-def _monitor_mapping(db: Session, dataset: LabDataset) -> dict:
-    """Use the approved model's provenance, never a mutable later remapping."""
+def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | None]:
+    """Use the approved model's frozen mapping & cleansing provenance, never a mutable later change."""
     active = list(db.scalars(select(ModelVersion).where(ModelVersion.state == RuleState.ACTIVE,
                                                        ModelVersion.artefact_type.in_(LAB_ARTEFACTS))))
     matching = [v for v in active if v.model_card.get("training_data", {}).get("dataset_id") == str(dataset.id)
@@ -717,17 +828,23 @@ def _monitor_mapping(db: Session, dataset: LabDataset) -> dict:
         mapping = data.get("mapping_snapshot")
         if not mapping or _json_hash(mapping) != data.get("mapping_sha256"):
             raise LabConflict("Model lama tidak memiliki snapshot pemetaan lengkap; siapkan versi baru sebelum monitoring file sumber.")
-        return deepcopy(mapping)
+        cleansing = data.get("cleansing_snapshot")
+        return deepcopy(mapping), deepcopy(cleansing) if cleansing is not None else None
     if active:
         raise LabConflict("Dataset ini bukan sumber model ACTIVE; pilih dataset yang pemetaannya disetujui bersama model.")
     protocol = _protocol(db, dataset.file_sha256)
     if protocol is not None:
         if protocol.legacy_exposed or not protocol.mapping_snapshot:
             raise LabConflict("Sumber lama tidak memiliki kontrak pemetaan monitoring yang dibekukan.")
-        return deepcopy(protocol.mapping_snapshot)
+        return deepcopy(protocol.mapping_snapshot), deepcopy(dataset.cleansing_config)
     if dataset.mapping is None:
         raise LabConflict("Petakan kolom dataset ini terlebih dahulu; pemantauan memakai pemetaan yang sama.")
-    return deepcopy(dataset.mapping)
+    return deepcopy(dataset.mapping), deepcopy(dataset.cleansing_config)
+
+
+def _monitor_mapping(db: Session, dataset: LabDataset) -> dict:
+    mapping, _ = _monitor_contract(db, dataset)
+    return mapping
 
 
 def monitor_upload(db: Session, dataset: LabDataset, *, actor: User, file_name: str, raw_bytes: bytes) -> dict:
@@ -737,16 +854,17 @@ def monitor_upload(db: Session, dataset: LabDataset, *, actor: User, file_name: 
     from app.services.ingestion import DuplicateBatchError, IngestionFileError, ingest_transactions_csv, register_batch
     from app.services.ml_scoring import run_ml_scoring
 
-    mapping = _monitor_mapping(db, dataset)
+    mapping, cleansing_snapshot = _monitor_contract(db, dataset)
     started = time.perf_counter()
     raw, file_format = read_table_bytes(raw_bytes)
-    mapped = map_for_monitoring(raw, mapping)
+    mapped = map_for_monitoring(raw, mapping, cleansing_config=cleansing_snapshot)
+    effective_raw = mapped.cleaned_raw if mapped.cleaned_raw is not None else raw
     proxies = _ensure_account_proxies(db, mapped.frame) if len(mapped.frame) else 0
-    content = _canonical_csv(raw, mapping, mapped.frame)
+    content = _canonical_csv(effective_raw, mapping, mapped.frame)
     try:
         batch = register_batch(db, actor=actor, file_name=file_name, raw_bytes=raw_bytes,
                                source_system=MONITOR_SOURCE_SYSTEM, business_date=datetime.now(timezone.utc).date(),
-                               expected_records=len(raw))
+                               expected_records=len(effective_raw))
     except DuplicateBatchError as exc:
         db.rollback()
         raise LabConflict(f"File ini sudah pernah diunggah untuk pemantauan hari ini: {exc}") from exc

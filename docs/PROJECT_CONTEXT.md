@@ -2837,3 +2837,33 @@ findings with an expand-all toggle; Case Detail loads the embedded subject graph
 explicit user toggle to avoid extra `GRAPH_VIEWED` audit events on initial open;
 regulator report draft lists subject screening states as sub-bullets under section 2
 (using approved FR-508 states) so existing numbered sections remain stable.
+
+
+**ML Lab 4-phase revision (AS-39, 16 December 2026).**
+Implements reviewer feedback across four scoped areas (70/15/15 split & Val vs. Test
+comparison with Confusion Matrix, train-only preprocessing & SMOTE/imbalance handling,
+Fraud vs. AML context feature engineering, and interactive EDA & Data Cleansing) while
+explicitly keeping single-file CSV/Parquet upload (no multi-file upload, auto-join, or
+LLM mapping) and leaving the data generator and shared `Tiny`/`Small` datasets untouched.
+Reversible heuristic choices (flagged as engineering defaults, not numbers from FRD/TRD):
+- Protocol opened from `sealed_final_v2` to `open_comparison_v1` per reviewer request so
+  Validation (15%) and Testing (15%) are compared per algorithm; training, preprocessing
+  fit, resampling, early stopping, and default threshold selection remain strictly on
+  Train/Validation (never Test).
+- Stability/overfitting bands use heuristic `max(|ΔPR-AUC|, |ΔF1|)`: `<= 0.05` `STABLE`,
+  `<= 0.10` `MODERATE_DRIFT`, `> 0.10` `OVERFIT_RISK`.
+- Imbalance severity bands use heuristic positive-rate cutoffs: `< 1%` `EXTREME`
+  (recommends `class_weight`), `< 5%` `HIGH` (recommends `smote`), `< 20%` `MODERATE`
+  (recommends `class_weight`), `>= 20%` `BALANCED` (recommends `none`).
+- One-hot encoding caps categorical expansion at top `12` training categories per column
+  plus an `_OTHER` bucket; `imbalanced-learn==0.12.4` is primary for SMOTE/undersampling
+  with a deterministic `NearestNeighbors`/NumPy fallback if an older container lacks the
+  wheel.
+- AML counterparty features (`DISTINCT_COUNTERPARTIES_W`, `COUNTERPARTY_COVERAGE_W`) are
+  opt-in via vocabulary key `aml_counterparty_version = "aml_cp_v1"` so baseline
+  `behavioral_v1` feature sets and existing tests remain unchanged.
+- EDA missingness heuristics recommend `median` for numeric columns, `UNKNOWN` when
+  categorical missingness is `>= 5%` (else `mode`), and `drop_rows` for required
+  keys/timestamps/labels; saved `fitted_values` are frozen into `cleansing_config` and
+  `model_card.training_data.cleansing_snapshot` and replayed identically on monitoring
+  files without label columns (`0018_lab_eda_cleansing_context`).

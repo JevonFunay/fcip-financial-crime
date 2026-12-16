@@ -92,6 +92,9 @@ MIN_PER_CLASS = 30
 MAX_ROWS = 500_000
 DIRECTION_SYNONYMS = {"DR": "DEBIT", "D": "DEBIT", "WITHDRAWAL": "DEBIT", "OUTGOING": "DEBIT", "KELUAR": "DEBIT",
                       "CR": "CREDIT", "C": "CREDIT", "DEPOSIT": "CREDIT", "INCOMING": "CREDIT", "MASUK": "CREDIT"}
+CLEANSING_ACTIONS = ("none", "median", "mean", "mode", "UNKNOWN", "drop_rows")
+_IDENTIFIER_FIELDS = {"transaction_ref", "account_number"}
+_REQUIRED_CANONICAL_FIELDS = set(REQUIRED_FIELDS) | {"transaction_ref"}
 
 
 class LabDataError(ValueError):
@@ -321,12 +324,313 @@ def _reasons(quarantine: pd.DataFrame) -> list[dict]:
     return [{"reason": str(r), "rows": int(n)} for r, n in counts.head(8).items()]
 
 
-def apply_mapping(raw: pd.DataFrame, mapping: dict) -> MappedData:
+def _is_missing_series(series: pd.Series) -> pd.Series:
+    cleaned = series.astype("string").fillna("").str.strip()
+    return cleaned.eq("") | cleaned.str.casefold().isin(MISSING_LABEL_VALUES)
+
+
+def _safe_float(value: object) -> float | None:
+    try:
+        num = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return round(num, 6) if np.isfinite(num) else None
+
+
+def profile_dataset(
+    raw: pd.DataFrame,
+    mapping: dict | None = None,
+    *,
+    train_share: float = 0.7,
+) -> dict:
+    """Compute column-level EDA profile, missingness, distributions, recommendations, and readiness/imbalance summary."""
+    total_rows = int(len(raw))
+    total_cols = int(len(raw.columns))
+    fields_by_col: dict[str, str] = {}
+    if isinstance(mapping, dict):
+        for field_key, col_name in (mapping.get("fields") or {}).items():
+            if col_name:
+                fields_by_col[str(col_name)] = str(field_key)
+        if mapping.get("label_column"):
+            fields_by_col[str(mapping["label_column"])] = "label"
+        if mapping.get("category_column"):
+            fields_by_col[str(mapping["category_column"])] = "category"
+
+    column_profiles: list[dict] = []
+    total_missing_cells = 0
+    columns_with_missing = 0
+
+    for col in raw.columns:
+        col_name = str(col)
+        series = raw[col].astype("string").fillna("").str.strip()
+        missing_mask = _is_missing_series(series)
+        missing_count = int(missing_mask.sum())
+        missing_pct = round((100.0 * missing_count / total_rows), 2) if total_rows else 0.0
+        total_missing_cells += missing_count
+        if missing_count > 0:
+            columns_with_missing += 1
+
+        non_missing = series[~missing_mask]
+        non_missing_count = int(len(non_missing))
+        unique_count = int(non_missing.nunique()) if non_missing_count else 0
+        cardinality_ratio = round(unique_count / non_missing_count, 4) if non_missing_count else 0.0
+        mapped_field = fields_by_col.get(col_name)
+
+        numeric_stats = None
+        top_values: list[dict] = []
+
+        if non_missing_count == 0:
+            inferred_dtype = "empty"
+        else:
+            parsed_num = pd.to_numeric(non_missing, errors="coerce")
+            num_valid_ratio = float(parsed_num.notna().mean())
+            if num_valid_ratio >= 0.90 and mapped_field not in _IDENTIFIER_FIELDS:
+                inferred_dtype = "numeric"
+                valid_nums = parsed_num.dropna()
+                numeric_stats = {
+                    "min": _safe_float(valid_nums.min()),
+                    "q25": _safe_float(valid_nums.quantile(0.25)),
+                    "median": _safe_float(valid_nums.median()),
+                    "mean": _safe_float(valid_nums.mean()),
+                    "q75": _safe_float(valid_nums.quantile(0.75)),
+                    "max": _safe_float(valid_nums.max()),
+                    "std": _safe_float(valid_nums.std(ddof=0)),
+                }
+            else:
+                sample = non_missing.head(200)
+                parsed_dt = pd.to_datetime(sample, errors="coerce", format="mixed")
+                if mapped_field == "transaction_date" or (len(sample) > 0 and float(parsed_dt.notna().mean()) >= 0.90):
+                    inferred_dtype = "datetime"
+                elif mapped_field in _IDENTIFIER_FIELDS or (unique_count > 50 and cardinality_ratio >= 0.85):
+                    inferred_dtype = "identifier"
+                else:
+                    inferred_dtype = "categorical"
+
+            if inferred_dtype == "categorical" or (inferred_dtype == "numeric" and unique_count <= 10):
+                vc = non_missing.value_counts().head(8)
+                top_values = [
+                    {
+                        "value": str(val),
+                        "count": int(cnt),
+                        "pct": round(100.0 * int(cnt) / non_missing_count, 2),
+                    }
+                    for val, cnt in vc.items()
+                ]
+
+        if missing_count == 0:
+            rec_action = "none"
+            rec_reason = "Tidak ada nilai kosong."
+        elif mapped_field in ("label",):
+            rec_action = "drop_rows"
+            rec_reason = f"{missing_count:,} baris ({missing_pct:.1f}%) tanpa label; disarankan hapus baris (otomatis dikecualikan saat pelatihan)."
+        elif mapped_field in _REQUIRED_CANONICAL_FIELDS or inferred_dtype in ("datetime", "identifier"):
+            rec_action = "drop_rows"
+            rec_reason = f"Kolom kunci/waktu memiliki {missing_count:,} baris kosong ({missing_pct:.1f}%); disarankan hapus baris."
+        elif inferred_dtype == "numeric":
+            rec_action = "median"
+            rec_reason = f"Kolom numerik memiliki {missing_count:,} nilai kosong ({missing_pct:.1f}%); disarankan imputasi median (tahan outlier)."
+        elif inferred_dtype == "categorical":
+            rec_action = "UNKNOWN" if missing_pct >= 5.0 else "mode"
+            rec_reason = (
+                f"Kolom kategori kosong {missing_pct:.1f}%; disarankan isi 'UNKNOWN' agar ketiadaan data tetap eksplisit."
+                if missing_pct >= 5.0
+                else f"Kolom kategori kosong {missing_pct:.1f}%; disarankan imputasi modus (nilai terbanyak) atau 'UNKNOWN'."
+            )
+        else:
+            rec_action = "none"
+            rec_reason = "Seluruh kolom kosong; akan diabaikan otomatis sebagai fitur tidak tersedia."
+
+        column_profiles.append({
+            "column": col_name,
+            "mapped_field": mapped_field,
+            "inferred_dtype": inferred_dtype,
+            "total_rows": total_rows,
+            "missing_count": missing_count,
+            "missing_pct": missing_pct,
+            "unique_count": unique_count,
+            "cardinality_ratio": cardinality_ratio,
+            "numeric_stats": numeric_stats,
+            "top_values": top_values,
+            "recommended_action": rec_action,
+            "recommendation_reason": rec_reason,
+        })
+
+    duplicate_rows = int(raw.duplicated().sum()) if total_rows else 0
+    ref_col = (mapping.get("fields") or {}).get("transaction_ref") if isinstance(mapping, dict) else None
+    duplicate_ref_rows = 0
+    if ref_col and ref_col in raw.columns:
+        refs = raw[ref_col].astype("string").fillna("").str.strip()
+        duplicate_ref_rows = int((refs.ne("") & refs.duplicated()).sum())
+
+    total_cells = total_rows * total_cols
+    missing_cells_pct = round(100.0 * total_missing_cells / total_cells, 2) if total_cells else 0.0
+
+    readiness_summary = None
+    imbalance_summary = None
+    if isinstance(mapping, dict) and mapping.get("label_column"):
+        try:
+            from app.ml.lab.readiness import audit_readiness
+
+            audit = audit_readiness(raw, mapping, train_share=train_share)
+            imbalance_summary = audit.get("imbalance")
+            readiness_summary = {
+                "version": audit.get("version"),
+                "review_items": audit.get("review_items", []),
+                "chronology": audit.get("chronology"),
+                "imbalance": imbalance_summary,
+                "train_label_counts": (audit.get("train") or {}).get("label_counts"),
+            }
+        except LabDataError:
+            readiness_summary = None
+
+    return {
+        "total_rows": total_rows,
+        "total_columns": total_cols,
+        "duplicate_rows": duplicate_rows,
+        "duplicate_ref_rows": duplicate_ref_rows,
+        "total_missing_cells": total_missing_cells,
+        "missing_cells_pct": missing_cells_pct,
+        "columns_with_missing": columns_with_missing,
+        "columns": column_profiles,
+        "readiness": readiness_summary,
+        "imbalance": imbalance_summary,
+    }
+
+
+def apply_cleansing(
+    raw: pd.DataFrame,
+    cleansing_config: dict | None,
+    *,
+    mapping: dict | None = None,
+    for_monitoring: bool = False,
+) -> tuple[pd.DataFrame, dict]:
+    """Execute deterministic cleansing (deduplication + per-column imputation/drop) on raw tabular frame.
+
+    When `for_monitoring=True`, label/category columns are ignored and frozen `fitted_values`
+    from training are replayed identically.
+    """
+    rows_before = int(len(raw))
+    if not cleansing_config:
+        return raw, {
+            "applied": False,
+            "rows_before": rows_before,
+            "rows_after": rows_before,
+            "duplicates_removed": 0,
+            "rows_dropped_missing": 0,
+            "cells_imputed": 0,
+            "fitted_values": {},
+            "per_column": [],
+        }
+
+    drop_duplicates = bool(cleansing_config.get("drop_duplicates", False))
+    raw_subset = cleansing_config.get("duplicate_subset") or None
+    column_actions: dict = dict(cleansing_config.get("column_actions") or {})
+    frozen_fitted: dict = dict(cleansing_config.get("fitted_values") or {})
+
+    for col, action in column_actions.items():
+        if action not in CLEANSING_ACTIONS:
+            raise LabDataError(f"Aksi cleansing tidak dikenal untuk kolom '{col}': {action}")
+
+    ignored_monitoring_cols: set[str] = set()
+    if for_monitoring and isinstance(mapping, dict):
+        for key in ("label_column", "category_column"):
+            if mapping.get(key):
+                ignored_monitoring_cols.add(str(mapping[key]))
+
+    cleaned = raw.copy()
+    duplicates_removed = 0
+    if drop_duplicates:
+        if raw_subset:
+            subset = [str(c) for c in raw_subset if str(c) in cleaned.columns and str(c) not in ignored_monitoring_cols]
+        else:
+            subset = [str(c) for c in cleaned.columns if str(c) not in ignored_monitoring_cols]
+        if subset:
+            before_dedup = len(cleaned)
+            cleaned = cleaned.drop_duplicates(subset=subset, keep="first").reset_index(drop=True)
+            duplicates_removed = int(before_dedup - len(cleaned))
+
+    rows_dropped_missing = 0
+    cells_imputed = 0
+    fitted_values: dict[str, str] = dict(frozen_fitted)
+    per_column: list[dict] = []
+
+    for col, action in column_actions.items():
+        col_name = str(col)
+        if action == "none":
+            continue
+        if for_monitoring and col_name in ignored_monitoring_cols:
+            continue
+        if col_name not in cleaned.columns:
+            if for_monitoring:
+                continue
+            raise LabDataError(f"Kolom cleansing tidak ditemukan di file: {col_name}")
+
+        missing_mask = _is_missing_series(cleaned[col_name])
+        missing_count = int(missing_mask.sum())
+
+        if action == "drop_rows":
+            if missing_count > 0:
+                cleaned = cleaned.loc[~missing_mask].reset_index(drop=True)
+                rows_dropped_missing += missing_count
+            per_column.append({
+                "column": col_name,
+                "action": "drop_rows",
+                "affected_rows": missing_count,
+                "fill_value": None,
+            })
+            continue
+
+        # Imputation actions: median, mean, mode, UNKNOWN
+        fill_value: str
+        if for_monitoring and col_name in frozen_fitted:
+            fill_value = str(frozen_fitted[col_name])
+        elif action == "UNKNOWN":
+            fill_value = "UNKNOWN"
+        elif action in ("median", "mean"):
+            nums = pd.to_numeric(cleaned.loc[~missing_mask, col_name], errors="coerce").dropna()
+            if nums.empty:
+                raise LabDataError(
+                    f"Imputasi {action} gagal pada kolom '{col_name}': tidak ada nilai numerik valid."
+                )
+            stat_val = float(nums.median() if action == "median" else nums.mean())
+            fill_value = f"{stat_val:.6g}" if abs(stat_val - round(stat_val)) > 1e-9 else str(int(round(stat_val)))
+        else:  # "mode"
+            non_empty = cleaned.loc[~missing_mask, col_name].astype("string").str.strip()
+            fill_value = str(non_empty.value_counts().index[0]) if not non_empty.empty else "UNKNOWN"
+
+        fitted_values[col_name] = fill_value
+        if missing_count > 0:
+            cleaned.loc[missing_mask, col_name] = fill_value
+            cells_imputed += missing_count
+        per_column.append({
+            "column": col_name,
+            "action": action,
+            "affected_rows": missing_count,
+            "fill_value": fill_value,
+        })
+
+    rows_after = int(len(cleaned))
+    return cleaned.reset_index(drop=True), {
+        "applied": bool(drop_duplicates or any(a != "none" for a in column_actions.values())),
+        "rows_before": rows_before,
+        "rows_after": rows_after,
+        "duplicates_removed": duplicates_removed,
+        "rows_dropped_missing": rows_dropped_missing,
+        "cells_imputed": cells_imputed,
+        "fitted_values": fitted_values,
+        "per_column": per_column,
+    }
+
+
+def apply_mapping(raw: pd.DataFrame, mapping: dict, cleansing_config: dict | None = None) -> MappedData:
     """Validate a training mapping against the file. Raises LabDataError for anything the user must fix."""
-    fields, date_format, default_currency = _field_settings(raw, mapping)
+    cleaned, cleansing_report = apply_cleansing(raw, cleansing_config, mapping=mapping, for_monitoring=False)
+    if cleaned.empty:
+        raise LabDataError("Semua baris terhapus oleh konfigurasi cleansing; ubah aturan drop_rows/deduplikasi.")
+    fields, date_format, default_currency = _field_settings(cleaned, mapping)
     label_column = mapping.get("label_column")
     category_column = mapping.get("category_column") or None
-    missing_columns = [c for c in (label_column, category_column) if c and c not in raw.columns]
+    missing_columns = [c for c in (label_column, category_column) if c and c not in cleaned.columns]
     if missing_columns:
         raise LabDataError(f"Kolom tidak ada di file: {', '.join(missing_columns)}")
     if not label_column:
@@ -336,9 +640,15 @@ def apply_mapping(raw: pd.DataFrame, mapping: dict) -> MappedData:
         raise LabDataError("Kolom label dan kolom kategori tidak boleh dipakai sebagai field transaksi (mencegah kebocoran).")
     positive_values, negative_values = label_values(mapping)
 
-    accepted, quarantine, notes = _normalize(raw, fields, date_format, default_currency)
+    accepted, quarantine, notes = _normalize(cleaned, fields, date_format, default_currency)
+    if cleansing_report["applied"]:
+        notes.append(
+            f"Cleansing diterapkan: {cleansing_report['duplicates_removed']:,} duplikat dihapus, "
+            f"{cleansing_report['rows_dropped_missing']:,} baris kosong dihapus, "
+            f"{cleansing_report['cells_imputed']:,} sel diimputasi."
+        )
     positions = accepted.source_ordinal.to_numpy(dtype=np.int64) - 1
-    label_raw = normalize_label_cells(raw[label_column]).to_numpy(dtype=str)[positions]
+    label_raw = normalize_label_cells(cleaned[label_column]).to_numpy(dtype=str)[positions]
     label_present = label_raw != ""
     known_label = np.isin(label_raw, list(positive_values | negative_values))
     unknown = label_present & ~known_label
@@ -366,7 +676,7 @@ def apply_mapping(raw: pd.DataFrame, mapping: dict) -> MappedData:
     y = labels[keep]
     categories = None
     if category_column:
-        categories = pd.Series(raw[category_column].astype(str).str.strip().to_numpy()[positions][keep])
+        categories = pd.Series(cleaned[category_column].astype(str).str.strip().to_numpy()[positions][keep])
     positives = int(y.sum())
     negatives = int(len(y) - positives)
     report = {
@@ -387,6 +697,7 @@ def apply_mapping(raw: pd.DataFrame, mapping: dict) -> MappedData:
         "timestamp_precision": {str(k): int(v) for k, v in frame.timestamp_precision.value_counts().items()},
         "category_counts": ({str(k): int(v) for k, v in categories[y == 1].replace("", "(kosong)").value_counts().head(20).items()}
                             if categories is not None else None),
+        "cleansing": cleansing_report if cleansing_report["applied"] else None,
         "notes": notes,
         "ready": positives >= MIN_PER_CLASS and negatives >= MIN_PER_CLASS,
     }
@@ -399,27 +710,37 @@ def apply_mapping(raw: pd.DataFrame, mapping: dict) -> MappedData:
 class MonitoringData:
     frame: pd.DataFrame   # accepted canonical observations, as ingestion's canonical CSV expects
     report: dict
+    cleaned_raw: pd.DataFrame | None = None
 
 
-def map_for_monitoring(raw: pd.DataFrame, mapping: dict) -> MonitoringData:
+def map_for_monitoring(raw: pd.DataFrame, mapping: dict, cleansing_config: dict | None = None) -> MonitoringData:
     """A new file in a training dataset's layout, mapped for monitoring.
 
     Only the transaction fields are used. A label or category column in the
     file is ignored: live data is never scored with its answers in sight.
-    Rows that fail validation are reported here and quarantined again, with
-    the same reasons, when ingestion stores the batch.
+    When `cleansing_config` is supplied, the exact same deduplication and
+    frozen training imputations are replayed without touching any label column.
     """
-    fields, date_format, default_currency = _field_settings(raw, mapping)
-    accepted, quarantine, notes = _normalize(raw, fields, date_format, default_currency)
-    ignored = [c for c in (mapping.get("label_column"), mapping.get("category_column")) if c and c in raw.columns]
+    cleaned, cleansing_report = apply_cleansing(raw, cleansing_config, mapping=mapping, for_monitoring=True)
+    fields, date_format, default_currency = _field_settings(cleaned, mapping)
+    accepted, quarantine, notes = _normalize(cleaned, fields, date_format, default_currency)
+    if cleansing_report["applied"]:
+        notes.append(
+            f"Cleansing monitoring diterapkan identik dengan training: {cleansing_report['duplicates_removed']:,} duplikat dihapus, "
+            f"{cleansing_report['rows_dropped_missing']:,} baris kosong dihapus, "
+            f"{cleansing_report['cells_imputed']:,} sel diimputasi."
+        )
+    ignored = [c for c in (mapping.get("label_column"), mapping.get("category_column")) if c and c in cleaned.columns]
     if ignored:
         notes.append(f"Kolom {', '.join(ignored)} diabaikan: data yang dipantau tidak memakai kunci jawaban.")
-    return MonitoringData(frame=accepted, report={
-        "total_rows": int(len(raw)),
+    return MonitoringData(frame=accepted, cleaned_raw=cleaned, report={
+        "total_rows": int(len(cleaned)),
+        "raw_total_rows": int(len(raw)),
         "accepted": int(len(accepted)),
         "quarantined": int(len(quarantine)),
         "quarantine_reasons": _reasons(quarantine),
         "currencies": {str(k): int(v) for k, v in accepted.currency.value_counts().items()},
         "accounts": int(accepted.account_number.nunique()) if len(accepted) else 0,
+        "cleansing": cleansing_report if cleansing_report["applied"] else None,
         "notes": notes,
     })

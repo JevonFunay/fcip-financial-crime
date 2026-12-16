@@ -5,9 +5,11 @@ import { Link } from "react-router-dom";
 import {
   fetchLabDataset,
   fetchLabDatasets,
+  fetchLabEda,
   fetchLabModels,
   fetchLabOptions,
   fetchLabRun,
+  saveLabCleansing,
   saveLabMapping,
   saveLabModel,
   trainLabModels,
@@ -21,8 +23,12 @@ import { formatDateTime } from "../format";
 import { featureDisplayName, featureExplanation, patternTitle } from "../explanations";
 import type {
   LabCategoricalEncoding,
+  LabCleansingAction,
+  LabCleansingReport,
+  LabContextType,
   LabCurvePoint,
   LabDataset,
+  LabEdaColumnProfile,
   LabImbalanceDiagnosis,
   LabImbalanceStrategy,
   LabMappingIn,
@@ -172,6 +178,25 @@ const IMBALANCE_LABELS: Record<string, string> = {
   smote: "SMOTE",
   undersampling: "Undersampling",
   none: "None",
+};
+const CONTEXT_LABELS: Record<LabContextType, string> = {
+  FRAUD: "Fraud (Per Transaksi)",
+  AML: "AML (Per Akun-Minggu)",
+};
+const CLEANSING_ACTION_LABELS: Record<LabCleansingAction, string> = {
+  none: "Biarkan",
+  median: "Imputasi Median",
+  mean: "Imputasi Mean",
+  mode: "Imputasi Modus",
+  UNKNOWN: "Isi 'UNKNOWN'",
+  drop_rows: "Hapus Baris",
+};
+const DTYPE_LABELS: Record<LabEdaColumnProfile["inferred_dtype"], string> = {
+  numeric: "Numerik",
+  datetime: "Tanggal/Waktu",
+  categorical: "Kategori",
+  identifier: "ID / Teks Unik",
+  empty: "Kosong",
 };
 
 function EvaluationGuide() {
@@ -424,6 +449,7 @@ function MappingStep({ options, dataset, canWrite }: { options: LabOptions; data
     onSuccess: (updated) => {
       queryClient.setQueryData(["lab-dataset", updated.id], updated);
       void queryClient.invalidateQueries({ queryKey: ["lab-datasets"] });
+      void queryClient.invalidateQueries({ queryKey: ["lab-eda", updated.id] });
     },
   });
   const labelValues = form.label_column ? dataset.suggestion.low_cardinality[form.label_column] : undefined;
@@ -656,6 +682,263 @@ function MappingStep({ options, dataset, canWrite }: { options: LabOptions; data
   );
 }
 
+// --- step 2b: interactive EDA & data cleansing ---------------------------------------------------
+
+function EdaCleansingPanel({ dataset, canWrite }: { dataset: LabDataset; canWrite: boolean }) {
+  const queryClient = useQueryClient();
+  const locked = dataset.evaluation?.state !== "UNCONFIGURED";
+  const editable = canWrite && !locked;
+  const edaQuery = useQuery({
+    queryKey: ["lab-eda", dataset.id],
+    queryFn: () => fetchLabEda(dataset.id),
+  });
+  const [dropDuplicates, setDropDuplicates] = useState(Boolean(dataset.cleansing_config?.drop_duplicates));
+  const [actions, setActions] = useState<Record<string, LabCleansingAction>>(
+    () => ({ ...(dataset.cleansing_config?.column_actions ?? {}) }),
+  );
+  const [lastReport, setLastReport] = useState<LabCleansingReport | null>(null);
+
+  useEffect(() => {
+    setDropDuplicates(Boolean(dataset.cleansing_config?.drop_duplicates));
+    setActions({ ...(dataset.cleansing_config?.column_actions ?? {}) });
+  }, [dataset.id, dataset.cleansing_config]);
+
+  useEffect(() => {
+    setLastReport(null);
+  }, [dataset.id]);
+
+  const apply = useMutation({
+    mutationFn: () =>
+      saveLabCleansing(dataset.id, {
+        drop_duplicates: dropDuplicates,
+        column_actions: actions,
+      }),
+    onSuccess: (resp) => {
+      setLastReport(resp.cleansing_report);
+      queryClient.setQueryData(["lab-dataset", resp.dataset.id], resp.dataset);
+      queryClient.setQueryData(["lab-eda", resp.dataset.id], {
+        dataset_id: resp.dataset.id,
+        dataset_name: resp.dataset.name,
+        context_type: resp.dataset.context_type ?? "FRAUD",
+        cleansing_config: resp.dataset.cleansing_config ?? null,
+        eda: resp.eda,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["lab-datasets"] });
+    },
+  });
+
+  const eda = edaQuery.data?.eda;
+
+  function applyAllRecommendations() {
+    if (!eda) return;
+    const next: Record<string, LabCleansingAction> = {};
+    eda.columns.forEach((col) => {
+      if (col.recommended_action && col.recommended_action !== "none") {
+        next[col.column] = col.recommended_action;
+      }
+    });
+    setDropDuplicates(eda.duplicate_rows > 0);
+    setActions(next);
+  }
+
+  function missingBarClass(missingPct: number): string {
+    if (missingPct >= 10) return "is-high";
+    if (missingPct > 0) return "is-med";
+    return "is-low";
+  }
+
+  return (
+    <section className="card lab-section" id="lab-step-eda" aria-labelledby="lab-eda-title">
+      <div className="section-head">
+        <div>
+          <span className="section-kicker">LANGKAH 2B · EDA &amp; DATA CLEANSING</span>
+          <h2 id="lab-eda-title">Profil kualitas data &amp; pembersihan interaktif</h2>
+          <p>
+            Periksa nilai kosong (<em>missing values</em>), duplikat, distribusi kolom, dan tingkat ketidakseimbangan kelas pada{" "}
+            <strong>{dataset.name}</strong>. Konfigurasi cleansing yang disimpan otomatis di-replay secara identik saat Monitoring (tanpa kolom label).
+          </p>
+        </div>
+        {dataset.cleansing_config && (
+          <span className="badge badge-green">Cleansing tersimpan</span>
+        )}
+      </div>
+
+      {locked && (
+        <p className="notice lab-note">
+          Konfigurasi cleansing dikunci setelah pelatihan dimulai agar konsisten dengan model yang dilatih.
+        </p>
+      )}
+      {edaQuery.isPending && <p className="loading-text" role="status">Memuat profil EDA dataset...</p>}
+      {edaQuery.error && <p className="error" role="alert">{errorMessage(edaQuery.error)}</p>}
+
+      {eda && (
+        <>
+          <div className="lab-tiles">
+            <div className="lab-tile">
+              <span>Total observasi</span>
+              <strong>{num(eda.total_rows)}</strong>
+              <small>{eda.total_columns} kolom sumber</small>
+            </div>
+            <div className="lab-tile">
+              <span>Baris duplikat</span>
+              <strong>{num(eda.duplicate_rows)}</strong>
+              <small>{eda.duplicate_ref_rows > 0 ? `${num(eda.duplicate_ref_rows)} ID transaksi ganda` : "tidak ada duplikat ID"}</small>
+            </div>
+            <div className="lab-tile">
+              <span>Sel kosong (Missing)</span>
+              <strong>{pct(eda.missing_cells_pct / 100, 2)}</strong>
+              <small>{num(eda.total_missing_cells)} sel pada {eda.columns_with_missing} kolom</small>
+            </div>
+            <div className="lab-tile">
+              <span>Imbalanced Data (Readiness)</span>
+              <strong className="lab-tile-small">
+                {eda.imbalance ? eda.imbalance.severity_label : "Petakan label dulu"}
+              </strong>
+              <small>
+                {eda.imbalance
+                  ? `Rasio ${eda.imbalance.ratio_label} · Saran: ${IMBALANCE_LABELS[eda.imbalance.recommended_strategy] ?? eda.imbalance.recommended_strategy}`
+                  : "Profil readiness muncul setelah pemetaan"}
+              </small>
+            </div>
+          </div>
+
+          <div className="lab-cleanse-toolbar">
+            <label className="inline lab-dup-check">
+              <input
+                type="checkbox"
+                checked={dropDuplicates}
+                disabled={!editable || apply.isPending}
+                onChange={(event) => setDropDuplicates(event.target.checked)}
+              />
+              <span>
+                Hapus baris duplikat (<code>drop_duplicates</code>)
+                {eda.duplicate_rows > 0 && <strong className="lab-dup-count"> · {num(eda.duplicate_rows)} terdeteksi</strong>}
+              </span>
+            </label>
+            {editable && (
+              <div className="lab-cleanse-buttons">
+                <button type="button" className="button-secondary" disabled={apply.isPending} onClick={applyAllRecommendations}>
+                  Terapkan semua rekomendasi
+                </button>
+                <button type="button" disabled={apply.isPending} onClick={() => apply.mutate()}>
+                  <Icon name="check" size={15} />
+                  {apply.isPending ? "Menyimpan cleansing..." : "Simpan konfigurasi cleansing"}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {apply.error && <p className="error" role="alert">{errorMessage(apply.error)}</p>}
+          {lastReport && (
+            <div className="lab-saved lab-cleanse-result" role="status">
+              <p>
+                <strong>Konfigurasi cleansing tersimpan.</strong>{" "}
+                Baris: {num(lastReport.rows_before)} → <strong>{num(lastReport.rows_after)}</strong> ·{" "}
+                Duplikat dihapus: <strong>{num(lastReport.duplicates_removed)}</strong> ·{" "}
+                Baris kosong dihapus: <strong>{num(lastReport.rows_dropped_missing)}</strong> ·{" "}
+                Sel diimputasi: <strong>{num(lastReport.cells_imputed)}</strong>.
+              </p>
+              {Object.keys(lastReport.fitted_values).length > 0 && (
+                <p className="small muted">
+                  Nilai imputasi dibekukan untuk Monitoring:{" "}
+                  {Object.entries(lastReport.fitted_values).map(([col, val]) => `${col}=${val}`).join(" · ")}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="table-scroll">
+            <table className="table lab-eda-table">
+              <thead>
+                <tr>
+                  <th>Kolom</th>
+                  <th>Tipe</th>
+                  <th>Missing (%)</th>
+                  <th className="num">Unik</th>
+                  <th>Statistik / Distribusi</th>
+                  <th>Rekomendasi</th>
+                  <th>Aksi Cleansing</th>
+                </tr>
+              </thead>
+              <tbody>
+                {eda.columns.map((col) => {
+                  const chosen = actions[col.column] ?? "none";
+                  const canNumericImpute = col.inferred_dtype === "numeric";
+                  return (
+                    <tr key={col.column}>
+                      <td>
+                        <strong className="mono">{col.column}</strong>
+                        {col.mapped_field && <span className="lab-part-pill lab-part-val">{col.mapped_field}</span>}
+                      </td>
+                      <td><span className="small">{DTYPE_LABELS[col.inferred_dtype]}</span></td>
+                      <td className="lab-missing-cell">
+                        <div className="lab-missing-wrap">
+                          <span className="mono small">{num(col.missing_count)} ({col.missing_pct.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%)</span>
+                          <span className="lab-missing-bar" aria-hidden="true">
+                            <span
+                              className={`lab-missing-fill ${missingBarClass(col.missing_pct)}`}
+                              style={{ width: `${Math.min(100, col.missing_pct)}%` }}
+                            />
+                          </span>
+                        </div>
+                      </td>
+                      <td className="num mono">
+                        {num(col.unique_count)}
+                        <small className="lab-category-code">{pct(col.cardinality_ratio, 0)}</small>
+                      </td>
+                      <td className="lab-eda-stats">
+                        {col.numeric_stats ? (
+                          <div className="small mono">
+                            min {num(col.numeric_stats.min, 1)} · med {num(col.numeric_stats.median, 1)} · mean {num(col.numeric_stats.mean, 1)} · max {num(col.numeric_stats.max, 1)} · std {num(col.numeric_stats.std, 1)}
+                          </div>
+                        ) : col.top_values.length > 0 ? (
+                          <div className="lab-eda-chips">
+                            {col.top_values.slice(0, 3).map((item) => (
+                              <span key={item.value} className="lab-eda-chip">
+                                {item.value} <small>({item.pct.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%)</small>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="small muted">–</span>
+                        )}
+                      </td>
+                      <td className="lab-eda-rec">
+                        <span className={`badge ${col.recommended_action === "none" ? "" : "badge-amber"}`}>
+                          {CLEANSING_ACTION_LABELS[col.recommended_action]}
+                        </span>
+                        <small className="muted">{col.recommendation_reason}</small>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Aksi cleansing untuk kolom ${col.column}`}
+                          value={chosen}
+                          disabled={!editable || apply.isPending}
+                          onChange={(event) => {
+                            const val = event.target.value as LabCleansingAction;
+                            setActions((curr) => ({ ...curr, [col.column]: val }));
+                          }}
+                        >
+                          <option value="none">Biarkan (none)</option>
+                          {canNumericImpute && <option value="median">Imputasi Median</option>}
+                          {canNumericImpute && <option value="mean">Imputasi Mean</option>}
+                          <option value="mode">Imputasi Modus</option>
+                          <option value="UNKNOWN">Isi 'UNKNOWN'</option>
+                          <option value="drop_rows">Hapus Baris (drop_rows)</option>
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 // --- step 3: features & models -------------------------------------------------------------------
 
 function TrainingStep({
@@ -670,7 +953,18 @@ function TrainingStep({
   onTrained: (run: LabRun) => void;
 }) {
   const queryClient = useQueryClient();
-  const [groups, setGroups] = useState<string[]>(() => options.feature_groups.filter((g) => g.default).map((g) => g.key));
+  const [contextType, setContextType] = useState<LabContextType>(() => dataset.context_type ?? "FRAUD");
+  const contextFeatureGroups = useMemo(
+    () => options.feature_groups_by_context?.[contextType] ?? options.feature_groups,
+    [options.feature_groups, options.feature_groups_by_context, contextType],
+  );
+  const recommendation = dataset.feature_recommendations?.[contextType];
+  const [groups, setGroups] = useState<string[]>(() => {
+    const rec = dataset.feature_recommendations?.[dataset.context_type ?? "FRAUD"]?.recommended_groups;
+    if (rec?.length) return rec;
+    const avail = options.feature_groups_by_context?.[dataset.context_type ?? "FRAUD"] ?? options.feature_groups;
+    return avail.filter((g) => g.default).map((g) => g.key);
+  });
   const [models, setModels] = useState<string[]>(() => options.models.filter((m) => m.default).map((m) => m.key));
   const [trainShare, setTrainShare] = useState(dataset.evaluation?.train_share ?? 0.7);
   const [categoricalEncoding, setCategoricalEncoding] = useState<LabCategoricalEncoding>(
@@ -686,14 +980,31 @@ function TrainingStep({
   );
   const closed = ["REVEALED", "LEGACY_EXPOSED"].includes(dataset.evaluation?.state ?? "");
   const editable = canWrite && !closed;
+
+  useEffect(() => {
+    setContextType(dataset.context_type ?? "FRAUD");
+  }, [dataset.id, dataset.context_type]);
+
   useEffect(() => {
     if (dataset.evaluation?.train_share != null) setTrainShare(dataset.evaluation.train_share);
   }, [dataset.id, dataset.evaluation?.train_share]);
+
   useEffect(() => {
     if (dataset.imbalance?.recommended_strategy) {
       setImbalanceStrategy(dataset.imbalance.recommended_strategy);
     }
   }, [dataset.id, dataset.imbalance?.recommended_strategy]);
+
+  useEffect(() => {
+    const rec = dataset.feature_recommendations?.[contextType]?.recommended_groups;
+    const valid = new Set(contextFeatureGroups.map((g) => g.key));
+    if (rec?.length) {
+      setGroups(rec.filter((k) => valid.has(k)));
+    } else {
+      setGroups(contextFeatureGroups.filter((g) => g.default).map((g) => g.key));
+    }
+  }, [dataset.id, contextType, contextFeatureGroups, dataset.feature_recommendations]);
+
   const train = useMutation({
     mutationFn: () =>
       trainLabModels(dataset.id, {
@@ -703,6 +1014,7 @@ function TrainingStep({
         categorical_encoding: categoricalEncoding,
         scaler,
         imbalance_strategy: imbalanceStrategy,
+        context_type: contextType,
       }),
     onSuccess: (run) => {
       queryClient.setQueryData(["lab-run", run.id], run);
@@ -712,6 +1024,26 @@ function TrainingStep({
     },
   });
   const rest = (1 - trainShare) / 2;
+  const contextSpecs = options.context_types?.length
+    ? options.context_types
+    : [
+        {
+          key: "FRAUD" as const,
+          label: "Fraud (Per Transaksi)",
+          unit_label: "1 baris = 1 transaksi",
+          summary: "Mendeteksi anomali cepat seperti ATO, velocity 1–24 jam, dan perangkat/IP baru.",
+          focus_typologies: ["ATO", "High Velocity (P04)", "Dormant (P05)"],
+          default: true,
+        },
+        {
+          key: "AML" as const,
+          label: "Money Laundering / AML (Per Akun-Minggu)",
+          unit_label: "1 baris = 1 rekening × 1 minggu kalender",
+          summary: "Mengagregasi transaksi mingguan per rekening untuk structuring, pass-through, dan lawan transaksi.",
+          focus_typologies: ["Structuring (P02)", "Pass-Through (P03)", "Volume Mingguan (P07)"],
+          default: false,
+        },
+      ];
   const encodingOptions = options.categorical_encodings?.length
     ? options.categorical_encodings
     : [
@@ -747,30 +1079,106 @@ function TrainingStep({
       <div className="section-head">
         <div>
           <span className="section-kicker">LANGKAH 3</span>
-          <h2 id="lab-step-3">Pilih informasi yang dipelajari</h2>
-          <p>Sistem mencoba beberapa cara membaca pola (model). Pilihan awal sudah tersedia; buka pengaturan jika ingin mengubah informasi yang digunakan.</p>
+          <h2 id="lab-step-3">Pilih konteks deteksi, fitur, preprocessing &amp; model</h2>
+          <p>Tentukan apakah model mempelajari pola <strong>Fraud (per transaksi)</strong> atau <strong>Money Laundering / AML (per akun-minggu)</strong>, lalu sesuaikan fitur, preprocessing, dan penanganan imbalanced data.</p>
         </div>
       </div>
-      {dataset.evaluation?.state === "SEALED" && <p className="notice lab-note">Urutan periode dan susunan kolom sudah dikunci. Anda masih dapat membandingkan indikator dan model pada data pembanding sampai satu pilihan akhir disimpan.</p>}
-      <div className="lab-config">
-        <details className="lab-config-details">
-          <summary><span><strong>Informasi yang dipakai untuk belajar</strong><small>{groups.length} kelompok dipilih · buka untuk menyesuaikan</small></span><Icon name="chevron" size={17} /></summary>
-        <fieldset className="lab-checks">
-          <legend>Kelompok indikator (fitur)</legend>
-          {options.feature_groups.map((group) => (
-            <label key={group.key} className={`lab-check ${groups.includes(group.key) ? "is-on" : ""}`}>
-              <input
-                type="checkbox"
-                checked={groups.includes(group.key)}
+      {dataset.evaluation?.state === "SEALED" && <p className="notice lab-note">Urutan periode dan susunan kolom sudah dikunci. Anda masih dapat membandingkan konteks, fitur, preprocessing, dan model sampai satu pilihan akhir disimpan.</p>}
+
+      <div className="lab-context-section">
+        <h3>Konteks Deteksi: Fraud vs. Money Laundering (AML)</h3>
+        <div className="lab-context-grid" role="radiogroup" aria-label="Pilih konteks deteksi Fraud atau AML">
+          {contextSpecs.map((spec) => {
+            const active = contextType === spec.key;
+            return (
+              <button
+                key={spec.key}
+                type="button"
+                role="radio"
+                aria-checked={active}
                 disabled={!editable || train.isPending}
-                onChange={(event) => setGroups((current) => toggle(current, group.key, event.target.checked))}
-              />
-              <span>
-                <strong>{group.label}</strong>
-                <small>{GROUP_HELP[group.key] ?? group.description}</small>
-              </span>
-            </label>
-          ))}
+                className={`lab-context-card ${active ? "is-active" : ""}`}
+                onClick={() => setContextType(spec.key)}
+              >
+                <div className="lab-context-card-head">
+                  <strong>{spec.label}</strong>
+                  <span className={`badge ${active ? "badge-blue" : ""}`}>{spec.unit_label}</span>
+                </div>
+                <p className="small">{spec.summary}</p>
+                <div className="lab-context-tags">
+                  {spec.focus_typologies.map((tag) => (
+                    <span key={tag} className="lab-eda-chip">{tag}</span>
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        {recommendation && (
+          <div className="lab-rec-box" role="status">
+            <div>
+              <strong>Rekomendasi fitur otomatis ({CONTEXT_LABELS[contextType]})</strong>
+              <p className="small muted">{recommendation.summary}</p>
+              <p className="small">
+                Direkomendasikan ({recommendation.recommended_groups.length} grup):{" "}
+                <strong>
+                  {recommendation.recommended_groups
+                    .map((k) => contextFeatureGroups.find((g) => g.key === k)?.label ?? k)
+                    .join(" · ")}
+                </strong>
+              </p>
+              {recommendation.unavailable_groups.length > 0 && (
+                <p className="small muted">
+                  Kolom belum lengkap pada dataset ini:{" "}
+                  {recommendation.unavailable_groups
+                    .map((k) => contextFeatureGroups.find((g) => g.key === k)?.label ?? k)
+                    .join(", ")}
+                </p>
+              )}
+            </div>
+            {editable && (
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={train.isPending}
+                onClick={() => setGroups(recommendation.recommended_groups)}
+              >
+                Pakai rekomendasi otomatis
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="lab-config">
+        <details className="lab-config-details" open>
+          <summary><span><strong>Kelompok fitur ({CONTEXT_LABELS[contextType]})</strong><small>{groups.length} dari {contextFeatureGroups.length} grup dipilih · klik untuk tutup/buka</small></span><Icon name="chevron" size={17} /></summary>
+        <fieldset className="lab-checks">
+          <legend>Kelompok indikator ({contextType})</legend>
+          {contextFeatureGroups.map((group) => {
+            const isRec = recommendation?.recommended_groups.includes(group.key);
+            const isUnavail = recommendation?.unavailable_groups.includes(group.key);
+            const reason = recommendation?.reasons[group.key];
+            return (
+              <label key={group.key} className={`lab-check ${groups.includes(group.key) ? "is-on" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={groups.includes(group.key)}
+                  disabled={!editable || train.isPending}
+                  onChange={(event) => setGroups((current) => toggle(current, group.key, event.target.checked))}
+                />
+                <span>
+                  <strong>
+                    {group.label}
+                    {isRec && <span className="badge badge-blue lab-rec-badge">Direkomendasikan</span>}
+                    {isUnavail && <span className="badge lab-rec-badge">Kolom terbatas</span>}
+                  </strong>
+                  <small>{GROUP_HELP[group.key] ?? group.description}</small>
+                  {reason && <small className="lab-feature-reason">{reason}</small>}
+                </span>
+              </label>
+            );
+          })}
         </fieldset>
         </details>
         <div className="lab-config-side">
@@ -1119,28 +1527,29 @@ function ResultsStep({ run, canWrite, onReview }: { run: LabRun; canWrite: boole
         {evaluation?.state === "LEGACY_EXPOSED" && <p className="notice lab-note">Percobaan lama ini sudah menampilkan hasil uji. Hasilnya tetap dapat dibaca sebagai riwayat.</p>}
         {evaluation?.state === "REVEALED" && <p className="notice lab-note">Pilihan akhir untuk file ini sudah dikunci sebagai rancangan model. Hasil perbandingan tetap dapat dibaca.</p>}
         <EvaluationGuide />
-        {(results.preprocessing || results.imbalance) && (
-          <div className="lab-run-pills" aria-label="Konfigurasi preprocessing dan imbalanced data">
-            {results.preprocessing && (
-              <>
-                <span className="badge badge-blue">
-                  Encoding: {ENCODING_LABELS[results.preprocessing.categorical_encoding] ?? results.preprocessing.categorical_encoding}
-                </span>
-                <span className="badge badge-blue">
-                  Scaler: {SCALER_LABELS[results.preprocessing.scaler] ?? results.preprocessing.scaler}
-                </span>
-              </>
-            )}
-            {results.imbalance && (
-              <span className={`badge ${imbalanceBadgeClass(results.imbalance.severity)}`}>
-                Imbalance: {IMBALANCE_LABELS[results.imbalance.strategy] ?? results.imbalance.strategy}
-                {results.imbalance.train_after.rows !== results.imbalance.train_before.rows && (
-                  <> ({num(results.imbalance.train_before.rows)} → {num(results.imbalance.train_after.rows)} baris Training)</>
-                )}
+        <div className="lab-run-pills" aria-label="Konfigurasi konteks, preprocessing, dan imbalanced data">
+          <span className="badge badge-blue">
+            Konteks: {CONTEXT_LABELS[results.context_type ?? results.protocol?.context_type ?? "FRAUD"]}
+          </span>
+          {results.preprocessing && (
+            <>
+              <span className="badge badge-blue">
+                Encoding: {ENCODING_LABELS[results.preprocessing.categorical_encoding] ?? results.preprocessing.categorical_encoding}
               </span>
-            )}
-          </div>
-        )}
+              <span className="badge badge-blue">
+                Scaler: {SCALER_LABELS[results.preprocessing.scaler] ?? results.preprocessing.scaler}
+              </span>
+            </>
+          )}
+          {results.imbalance && (
+            <span className={`badge ${imbalanceBadgeClass(results.imbalance.severity)}`}>
+              Imbalance: {IMBALANCE_LABELS[results.imbalance.strategy] ?? results.imbalance.strategy}
+              {results.imbalance.train_after.rows !== results.imbalance.train_before.rows && (
+                <> ({num(results.imbalance.train_before.rows)} → {num(results.imbalance.train_after.rows)} baris Training)</>
+              )}
+            </span>
+          )}
+        </div>
         <div className="lab-split">
           {(["train", "validation", "test"] as const).map((part) => (
             <div key={part} className="lab-split-part">
@@ -1604,6 +2013,7 @@ export function LabPage() {
           />
           {dataset.error && <p className="error" role="alert">{errorMessage(dataset.error)}</p>}
           {dataset.data && <MappingStep options={options.data} dataset={dataset.data} canWrite={canWrite} />}
+          {dataset.data && <EdaCleansingPanel dataset={dataset.data} canWrite={canWrite} />}
           {dataset.data && ready && (
             <TrainingStep
               options={options.data}

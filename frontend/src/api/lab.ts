@@ -1,5 +1,8 @@
 import type {
+  LabCleansingConfig,
+  LabCleansingResponse,
   LabDataset,
+  LabEdaResponse,
   LabMappingIn,
   LabModelsResponse,
   LabMonitorResult,
@@ -35,6 +38,16 @@ export async function uploadLabDataset(file: File, name: string): Promise<LabDat
 
 export async function saveLabMapping(id: string, mapping: LabMappingIn): Promise<LabDataset> {
   const { data } = await apiClient.post<LabDataset>(`/lab/datasets/${id}/mapping`, mapping);
+  return data;
+}
+
+export async function fetchLabEda(id: string): Promise<LabEdaResponse> {
+  const { data } = await apiClient.get<LabEdaResponse>(`/lab/datasets/${id}/eda`);
+  return data;
+}
+
+export async function saveLabCleansing(id: string, config: LabCleansingConfig): Promise<LabCleansingResponse> {
+  const { data } = await apiClient.post<LabCleansingResponse>(`/lab/datasets/${id}/cleansing`, config);
   return data;
 }
 

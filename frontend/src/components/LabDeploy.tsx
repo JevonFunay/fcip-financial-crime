@@ -182,7 +182,8 @@ function VersionCard({
     <article className={`lab-version ${highlight ? "is-current" : ""} state-${version.state.toLowerCase()}`}>
       <div className="lab-version-head">
         <div>
-          <strong>{version.model_name}</strong>
+          <strong>{version.model_name}</strong>{" "}
+          <span className="badge badge-blue">{version.context_type ?? version.unit ?? "FRAUD"}</span>
           <span className="small muted">
             {" "}
             {version.dataset_name ?? "Contoh sumber belum tercatat"}

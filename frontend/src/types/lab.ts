@@ -1,9 +1,104 @@
 // Model lab (framework prototype): mirrors backend/app/schemas/lab.py.
 
 export type LabModelKind = "supervised" | "unsupervised";
+export type LabContextType = "FRAUD" | "AML";
 export type LabCategoricalEncoding = "frequency" | "one_hot";
 export type LabScaler = "standard" | "robust" | "minmax" | "none";
 export type LabImbalanceStrategy = "none" | "class_weight" | "smote" | "undersampling";
+export type LabCleansingAction = "none" | "median" | "mean" | "mode" | "UNKNOWN" | "drop_rows";
+
+export interface LabContextSpec {
+  key: LabContextType;
+  label: string;
+  unit_label: string;
+  summary: string;
+  focus_typologies: string[];
+  default: boolean;
+}
+
+export interface LabFeatureRecommendation {
+  context_type: LabContextType;
+  recommended_groups: string[];
+  unavailable_groups: string[];
+  reasons: Record<string, string>;
+  summary: string;
+}
+
+export interface LabEdaNumericStats {
+  min: number | null;
+  q25: number | null;
+  median: number | null;
+  mean: number | null;
+  q75: number | null;
+  max: number | null;
+  std: number | null;
+}
+
+export interface LabEdaColumnProfile {
+  column: string;
+  mapped_field: string | null;
+  inferred_dtype: "numeric" | "datetime" | "categorical" | "identifier" | "empty";
+  total_rows: number;
+  missing_count: number;
+  missing_pct: number;
+  unique_count: number;
+  cardinality_ratio: number;
+  numeric_stats: LabEdaNumericStats | null;
+  top_values: { value: string; count: number; pct: number }[];
+  recommended_action: LabCleansingAction;
+  recommendation_reason: string;
+}
+
+export interface LabEdaReport {
+  total_rows: number;
+  total_columns: number;
+  duplicate_rows: number;
+  duplicate_ref_rows: number;
+  total_missing_cells: number;
+  missing_cells_pct: number;
+  columns_with_missing: number;
+  columns: LabEdaColumnProfile[];
+  readiness?: {
+    version: string;
+    review_items: string[];
+    imbalance?: LabImbalanceDiagnosis | null;
+    train_label_counts?: Record<string, number> | null;
+  } | null;
+  imbalance?: LabImbalanceDiagnosis | null;
+}
+
+export interface LabCleansingConfig {
+  drop_duplicates: boolean;
+  duplicate_subset?: string[] | null;
+  column_actions: Record<string, LabCleansingAction>;
+  fitted_values?: Record<string, string>;
+  context_type?: LabContextType | null;
+}
+
+export interface LabCleansingReport {
+  applied: boolean;
+  rows_before: number;
+  rows_after: number;
+  duplicates_removed: number;
+  rows_dropped_missing: number;
+  cells_imputed: number;
+  fitted_values: Record<string, string>;
+  per_column: { column: string; action: string; affected_rows: number; fill_value: string | null }[];
+}
+
+export interface LabEdaResponse {
+  dataset_id: string;
+  dataset_name: string;
+  context_type: LabContextType;
+  cleansing_config: LabCleansingConfig | null;
+  eda: LabEdaReport;
+}
+
+export interface LabCleansingResponse {
+  dataset: LabDataset;
+  cleansing_report: LabCleansingReport;
+  eda: LabEdaReport;
+}
 
 export interface LabOptionSpec {
   key: string;
@@ -51,6 +146,8 @@ export interface LabModelSpec {
 export interface LabOptions {
   fields: LabFieldSpec[];
   feature_groups: LabFeatureGroup[];
+  feature_groups_by_context?: Record<LabContextType, LabFeatureGroup[]>;
+  context_types?: LabContextSpec[];
   models: LabModelSpec[];
   categorical_encodings?: LabOptionSpec[];
   scalers?: LabOptionSpec[];
@@ -143,6 +240,10 @@ export interface LabDataset {
   mapping: LabMappingIn | null;
   validation: LabValidation | null;
   status: "UPLOADED" | "MAPPED";
+  context_type?: LabContextType;
+  cleansing_config?: LabCleansingConfig | null;
+  has_eda?: boolean;
+  feature_recommendations?: Record<string, LabFeatureRecommendation>;
   uploaded_by_email: string | null;
   created_at: string;
   runs: LabRunSummary[];
@@ -157,6 +258,7 @@ export interface LabRunIn {
   categorical_encoding?: LabCategoricalEncoding;
   scaler?: LabScaler;
   imbalance_strategy?: LabImbalanceStrategy;
+  context_type?: LabContextType;
 }
 
 export interface LabRunPreprocessing {
@@ -250,10 +352,12 @@ export interface LabSplitPart {
 }
 
 export interface LabRunResults {
+  context_type?: LabContextType;
   protocol: Record<string, unknown> & {
     train_share: number;
     validation_share?: number;
     test_share?: number;
+    context_type?: LabContextType;
   };
   split: { train: LabSplitPart; validation: LabSplitPart; test: LabSplitPart };
   features: {
@@ -320,6 +424,8 @@ export interface LabHistoryEntry {
 export interface LabModelVersion {
   id: string;
   version: string;
+  unit?: LabContextType;
+  context_type?: LabContextType;
   state: LabModelState;
   artefact_type: string;
   model_key: string | null;

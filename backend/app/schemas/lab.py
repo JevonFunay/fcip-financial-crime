@@ -37,9 +37,20 @@ class LabOptionSpec(BaseModel):
     default: bool
 
 
+class LabContextSpec(BaseModel):
+    key: Literal["FRAUD", "AML"]
+    label: str
+    unit_label: str
+    summary: str
+    focus_typologies: list[str]
+    default: bool
+
+
 class LabOptions(BaseModel):
     fields: list[LabFieldSpec]
     feature_groups: list[LabFeatureGroup]
+    feature_groups_by_context: dict[str, list[LabFeatureGroup]] = Field(default_factory=dict)
+    context_types: list[LabContextSpec] = []
     models: list[LabModelSpec]
     categorical_encodings: list[LabOptionSpec] = []
     scalers: list[LabOptionSpec] = []
@@ -91,11 +102,38 @@ class LabDatasetOut(BaseModel):
     mapping: dict | None
     validation: dict | None
     status: str
+    context_type: str = "FRAUD"
+    cleansing_config: dict | None = None
+    has_eda: bool = False
+    feature_recommendations: dict = Field(default_factory=dict)
     uploaded_by_email: str | None
     created_at: datetime
     runs: list[LabRunSummary] = []
     evaluation: dict = {}
     imbalance: dict | None = None
+
+
+class LabCleansingConfigIn(BaseModel):
+    drop_duplicates: bool = False
+    duplicate_subset: list[str] | None = None
+    column_actions: dict[str, Literal["none", "median", "mean", "mode", "UNKNOWN", "drop_rows"]] = Field(
+        default_factory=dict
+    )
+    context_type: Literal["FRAUD", "AML"] | None = None
+
+
+class LabEdaOut(BaseModel):
+    dataset_id: uuid.UUID
+    dataset_name: str
+    context_type: str
+    cleansing_config: dict | None = None
+    eda: dict
+
+
+class LabCleansingOut(BaseModel):
+    dataset: LabDatasetOut
+    cleansing_report: dict
+    eda: dict
 
 
 class LabRunIn(BaseModel):
@@ -105,6 +143,7 @@ class LabRunIn(BaseModel):
     categorical_encoding: Literal["frequency", "one_hot"] = "frequency"
     scaler: Literal["standard", "robust", "minmax", "none"] = "standard"
     imbalance_strategy: Literal["none", "class_weight", "smote", "undersampling"] = "class_weight"
+    context_type: Literal["FRAUD", "AML"] = "FRAUD"
 
 
 class LabCurvePointOut(BaseModel):
@@ -189,6 +228,8 @@ class LabModelVersionOut(BaseModel):
     evaluation_state: str = "LEGACY_EXPOSED"
     id: uuid.UUID
     version: str
+    unit: str = "FRAUD"
+    context_type: str = "FRAUD"
     state: RuleState
     artefact_type: str
     model_key: str | None

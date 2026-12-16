@@ -5,6 +5,76 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 16 December — ML Lab revision (Phases 1–4: 70/15/15 comparison, preprocessing/SMOTE, Fraud vs. AML context, interactive EDA & cleansing)
+
+Revises the Model Lab module end-to-end across the four reviewer-requested areas
+while preserving the single-file CSV/Parquet upload workflow (no multi-file upload,
+auto-join, or LLM mapping) and keeping the existing V-TEKI theme and layout.
+
+- **Phase 1 — 70/15/15 split, full metrics & Validation vs. Testing comparison:**
+  Changes default `train_share` to `0.7` (70/15/15 chronological split), adds
+  `accuracy = (tp + tn) / total`, opens `sealed_final_v2` to `open_comparison_v1`
+  so every candidate algorithm is evaluated on both Validation (15%) and Testing
+  (15%) without leaking test labels into training/threshold selection, reports
+  stability/overfitting deltas (`STABLE` / `MODERATE_DRIFT` / `OVERFIT_RISK`),
+  renders 2×2 Confusion Matrices for Validation and Testing, standardizes UI metric
+  labels (`PR-AUC`, `Precision`, `Recall`, `F1-Score`, `Accuracy`, `Confusion
+  Matrix`), and adds summary metrics to `VersionCard`.
+- **Phase 2 — Train-only Preprocessing (Encoding & Scaling) + Imbalanced Data:**
+  Adds `backend/app/ml/lab/preprocessing.py` and pins `imbalanced-learn==0.12.4`
+  in `backend/requirements.txt` (with a deterministic `NearestNeighbors`/NumPy
+  runtime fallback if a running container has not yet been rebuilt). Fits
+  categorical encoding (`frequency` / `one_hot`) and numeric scaling (`standard` /
+  `robust` / `minmax` / `none`) strictly on Training (70%), hashes and stores JSON
+  parameters into the model card/artefact, replays them identically in `verify()`
+  and live inference (`LabPredictor`), and applies `imbalance_strategy` (`none` /
+  `class_weight` / `smote` / `undersampling`) strictly on `(X["train"], Y["train"])`.
+- **Phase 3 — Fraud vs. Money Laundering (AML) Feature Engineering:**
+  Removes the hardcoded `UNIT = "FRAUD"` restriction across Lab training, draft
+  saving, verification, and monitoring (`ModelVersion.unit` now persists `"FRAUD"`
+  or `"AML"`). Separates `FEATURE_GROUPS_BY_CONTEXT` for Fraud (per-transaction:
+  ATO, velocity, novelty, amount) vs. AML (per account-week: structuring/small-amount
+  share, inflow/outflow pass-through, weekly history, optional counterparty counts
+  via `aml_cp_v1`), adds automatic column-aware feature group recommendations, and
+  exposes context selection in `TrainingStep` plus `FRAUD`/`AML` badges on
+  `ResultsStep` and `VersionCard`.
+- **Phase 4 — Interactive EDA & Data Cleansing:**
+  Adds column-level EDA profiling in `backend/app/ml/lab/mapping.py` (dtypes,
+  missing counts & percentages, cardinality, numeric descriptive stats, top
+  categorical distributions, duplicates, per-column recommendations), integrates
+  imbalance diagnosis into `backend/app/ml/lab/readiness.py`, adds deterministic
+  cleansing (`drop_duplicates`, `median`/`mean`/`mode`/`UNKNOWN`/`drop_rows`) with
+  frozen `fitted_values` automatically replayed in `map_for_monitoring()` without
+  requiring label columns, adds Alembic migration `0018_lab_eda_cleansing_context`
+  (`eda_report`, `cleansing_config`, `context_type` on `lab_dataset`), exposes
+  `GET /lab/datasets/{id}/eda` and `POST /lab/datasets/{id}/cleansing`, updates
+  `_code_hashes()`, and renders the interactive EDA & Cleansing panel in `LabPage`.
+
+**Verification:** 256/256 tests pass across 15 backend Lab & ML suites (including
+`test_lab_context_and_eda.py`, `test_lab_preprocessing.py`, `test_lab.py`,
+`test_lab_evaluation_lock.py`, `test_lab_deploy.py`, `test_behavioral_features.py`,
+`test_ml_readiness.py`, `test_monitoring_alignment.py`, `test_demo_bundle.py`) on
+an isolated PostgreSQL 16 cluster; Alembic `0018 -> 0017 -> 0018` round-trip passes.
+Frontend `npm run test:explanations` (15/15) and `npm run build` (`tsc --noEmit &&
+vite build`) pass with zero errors.
+
+**Decisions I took myself** — AS-39 (heuristic thresholds flagged explicitly as
+non-FRD/TRD): open comparison protocol (`open_comparison_v1`) exposing Val vs. Test
+per algorithm per reviewer request while keeping fit/threshold selection strictly on
+Train/Val; stability bands (`|ΔPR-AUC|` / `|ΔF1|` thresholds 0.05 & 0.10); imbalance
+severity bands (`<1%` EXTREME, `<5%` HIGH, `<20%` MODERATE); EDA categorical missing
+rule (`>=5%` recommends `UNKNOWN`, else `mode`); cap one-hot encoding at top 12
+training categories; opt-in `aml_cp_v1` counterparty features so `behavioral_v1`
+baseline tests remain intact; deterministic SMOTE/undersampling fallback when
+`imbalanced-learn` is absent in an un-rebuilt container.
+**Ringkasan capstone** — Revisi 4 fase modul ML Lab telah selesai dan terverifikasi:
+split 70/15/15 dengan perbandingan langsung Validation vs. Testing serta Confusion
+Matrix 2×2, pipeline preprocessing train-only dan penanganan imbalanced data (SMOTE,
+Class Weight, Undersampling), pemisahan konteks fitur Fraud (per transaksi) vs. AML
+(per akun-minggu) dengan rekomendasi otomatis, serta panel EDA & Data Cleansing
+interaktif yang tersimpan di database dan otomatis di-replay secara identik saat
+monitoring tanpa kolom label.
+
 ## 10 December — UI layout repair & end-to-end polish for mentor feedback #2 and #3
 
 Fixes the narrow-column layout bugs reported on Entity 360 ("Temuan dan pemeriksaan")

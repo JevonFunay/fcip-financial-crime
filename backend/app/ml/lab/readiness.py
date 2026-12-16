@@ -25,6 +25,7 @@ from app.ml.lab.mapping import (
     map_for_monitoring,
     normalize_label_cells,
 )
+from app.ml.lab.preprocessing import diagnose_imbalance
 from app.ml.lab.trainer import LabTrainingError, availability_dates, chronological_split
 
 VERSION = "ml_data_readiness_v1"
@@ -227,8 +228,13 @@ def audit_readiness(raw: pd.DataFrame, mapping: dict, *, train_share: float) -> 
         checks.append("TRAIN_HISTORY_BASELINE_UNAVAILABLE")
     if any(channel["only_one_mapped_class_observed"] for channel in channels):
         checks.append("TRAIN_CHANNEL_SINGLE_LABEL_CLASS")
+    imbalance = diagnose_imbalance(label_counts["positive"], label_counts["negative"])
+    if imbalance["severity"] in ("HIGH", "EXTREME"):
+        checks.append(f"TRAIN_CLASS_IMBALANCE_{imbalance['severity']}")
+    report["imbalance"] = imbalance
     report["train"] = {
         "rows": len(train), "label_counts": label_counts,
+        "imbalance": imbalance,
         "unconfirmed_label_values": sorted(set(labels[state == "unconfirmed_negative"])),
         "history_policy": {"min_prior_observations": MIN_HISTORY_COUNT, "min_observed_days": MIN_HISTORY_DAYS,
                            "source": "Existing behavioral_v1 feature gate; descriptive only, no new scoring restriction."},

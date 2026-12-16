@@ -20,7 +20,12 @@ from sqlalchemy.orm import Session
 
 from app.core.rbac import require_role
 from app.database import get_db
-from app.ml.lab.features import FEATURE_GROUPS
+from app.ml.lab.features import (
+    CONTEXT_TYPES,
+    FEATURE_GROUPS,
+    FEATURE_GROUPS_BY_CONTEXT,
+    recommend_feature_groups,
+)
 from app.ml.lab.mapping import FIELDS, MIN_PER_CLASS, LabDataError
 from app.ml.lab.preprocessing import (
     CATEGORICAL_ENCODINGS,
@@ -35,7 +40,11 @@ from app.models.ml import ModelVersion
 from app.models.user import User
 from app.schemas.lab import (
     LabApproveIn,
+    LabCleansingConfigIn,
+    LabCleansingOut,
+    LabContextSpec,
     LabDatasetOut,
+    LabEdaOut,
     LabFeatureGroup,
     LabFieldSpec,
     LabHistoryEntry,
@@ -74,12 +83,22 @@ def _dataset_out(db: Session, dataset: LabDataset) -> LabDatasetOut:
     imbalance = None
     if isinstance(dataset.validation, dict) and "positives" in dataset.validation and "negatives" in dataset.validation:
         imbalance = diagnose_imbalance(dataset.validation["positives"], dataset.validation["negatives"])
+    mapping_for_rec = dataset.mapping or (dataset.suggestion if isinstance(dataset.suggestion, dict) else None)
+    feature_recommendations = {
+        ctx: recommend_feature_groups(ctx, mapping_for_rec, dataset.validation)
+        for ctx in ("FRAUD", "AML")
+    }
     return LabDatasetOut(
         id=dataset.id, name=dataset.name, file_name=dataset.file_name, file_sha256=dataset.file_sha256,
         file_size_bytes=dataset.file_size_bytes, file_format=dataset.file_format, row_count=dataset.row_count,
         columns=dataset.columns,
         preview=dataset.preview, suggestion=dataset.suggestion, mapping=dataset.mapping,
-        validation=dataset.validation, status=dataset.status, uploaded_by_email=email,
+        validation=dataset.validation, status=dataset.status,
+        context_type=dataset.context_type or "FRAUD",
+        cleansing_config=dataset.cleansing_config,
+        has_eda=dataset.eda_report is not None,
+        feature_recommendations=feature_recommendations,
+        uploaded_by_email=email,
         created_at=dataset.created_at, evaluation=lab_service.evaluation_state(db, dataset),
         imbalance=imbalance,
         runs=[LabRunSummary(id=r.id, created_at=r.created_at, seconds=r.seconds,
@@ -120,6 +139,12 @@ def options() -> LabOptions:
         fields=[LabFieldSpec(key=f["key"], label=f["label"], required=f["required"], help=f["help"]) for f in FIELDS],
         feature_groups=[LabFeatureGroup(key=g["key"], label=g["label"], description=g["description"],
                                         default=g["default"], features=list(g["features"])) for g in FEATURE_GROUPS],
+        feature_groups_by_context={
+            ctx: [LabFeatureGroup(key=g["key"], label=g["label"], description=g["description"],
+                                  default=g["default"], features=list(g["features"])) for g in groups]
+            for ctx, groups in FEATURE_GROUPS_BY_CONTEXT.items()
+        },
+        context_types=[LabContextSpec(**spec) for spec in CONTEXT_TYPES],
         models=[LabModelSpec(key=k, name=m["name"], kind=m["kind"], description=m["description"], default=m["default"])
                 for k, m in MODELS.items()],
         categorical_encodings=[LabOptionSpec(**item) for item in CATEGORICAL_ENCODINGS],
@@ -181,6 +206,44 @@ def map_dataset(
         db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     return _dataset_out(db, dataset)
+
+
+@router.get("/datasets/{dataset_id}/eda", response_model=LabEdaOut, dependencies=[Depends(require_role(*ALL_ROLES))])
+def get_dataset_eda(dataset_id: uuid.UUID, db: Session = Depends(get_db)) -> LabEdaOut:
+    dataset = _get_dataset(db, dataset_id)
+    eda = lab_service.get_eda(db, dataset)
+    return LabEdaOut(
+        dataset_id=dataset.id,
+        dataset_name=dataset.name,
+        context_type=dataset.context_type or "FRAUD",
+        cleansing_config=dataset.cleansing_config,
+        eda=eda,
+    )
+
+
+@router.post("/datasets/{dataset_id}/cleansing", response_model=LabCleansingOut)
+def configure_dataset_cleansing(
+    dataset_id: uuid.UUID,
+    payload: LabCleansingConfigIn,
+    user: User = Depends(require_role(*WRITER_ROLES)),
+    db: Session = Depends(get_db),
+) -> LabCleansingOut:
+    dataset = _get_dataset(db, dataset_id)
+    try:
+        updated, cleansing_report, eda = lab_service.save_cleansing(
+            db, dataset, payload.model_dump(), actor=user,
+        )
+    except lab_service.LabConflict as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except LabDataError as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    return LabCleansingOut(
+        dataset=_dataset_out(db, updated),
+        cleansing_report=cleansing_report,
+        eda=eda,
+    )
 
 
 @router.post("/datasets/{dataset_id}/runs", response_model=LabRunOut, status_code=status.HTTP_201_CREATED)
@@ -265,7 +328,9 @@ def _version_out(db: Session, version: ModelVersion, emails: dict, names: dict) 
     val_at = val_card.get("at_threshold", {})
     test_at = test_card.get("at_threshold", {})
     return LabModelVersionOut(
-        id=version.id, version=version.version, state=version.state, artefact_type=version.artefact_type,
+        id=version.id, version=version.version, unit=version.unit,
+        context_type=card.get("context_type") or version.unit,
+        state=version.state, artefact_type=version.artefact_type,
         evaluation_state=("REVEALED" if training.get("protocol_version") in {"sealed_final_v2", EVALUATION_PROTOCOL}
                           and test_card.get("revealed_once") else "LEGACY_EXPOSED"),
         model_key=card.get("lab_model_key"), model_name=card.get("model", {}).get("algorithm", version.artefact_type),

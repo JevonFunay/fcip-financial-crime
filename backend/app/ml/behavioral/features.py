@@ -17,6 +17,12 @@ import numpy as np
 import pandas as pd
 
 FEATURE_SET_VERSION = "behavioral_v1"
+AML_COUNTERPARTY_KEY = "aml_counterparty_version"
+AML_COUNTERPARTY_VERSION = "aml_cp_v1"
+AML_COUNTERPARTY_DEFINITIONS = {
+    "DISTINCT_COUNTERPARTIES_W": "Distinct supplied counterparty IDs for this account in the calendar week; lower bound when IDs are missing.",
+    "COUNTERPARTY_COVERAGE_W": "Fraction of weekly transactions with a supplied counterparty ID.",
+}
 DAY_NS = 86_400_000_000_000
 MIN_HISTORY_COUNT = 30
 MIN_HISTORY_DAYS = 30
@@ -106,6 +112,8 @@ def feature_names(unit: Literal["AML", "FRAUD"] | str, vocabulary: dict | None =
                 names.extend(FEATURES)
         except ValueError as exc:
             raise FeatureInputError(str(exc)) from exc
+        if unit == "AML" and vocabulary.get(AML_COUNTERPARTY_KEY) == AML_COUNTERPARTY_VERSION:
+            names.extend(AML_COUNTERPARTY_DEFINITIONS.keys())
         if vocabulary.get("categorical_encoder") is not None:
             from app.ml.lab.preprocessing import encoded_feature_names
             for code in encoded_feature_names(vocabulary):
@@ -339,6 +347,25 @@ def build_features(frame: pd.DataFrame, unit: Literal["AML", "FRAUD"] | str, voc
         context.index = f.transaction_ref
         for name in context:
             out[name] = out.transaction_ref.map(context[name])
+    if unit == "AML" and vocabulary.get(AML_COUNTERPARTY_KEY) == AML_COUNTERPARTY_VERSION:
+        starts = f.transaction_date.dt.tz_localize(None).dt.to_period("W-SUN").dt.start_time.dt.tz_localize("UTC")
+        week_end = starts + pd.Timedelta(days=7) - pd.Timedelta(seconds=1)
+        cp = (f["counterparty_ref"].astype("string").fillna("").str.strip()
+              if "counterparty_ref" in f.columns else pd.Series("", index=f.index, dtype="string"))
+        work_cp = pd.DataFrame({
+            "account_number": f["account_number"],
+            "as_of": week_end,
+            "cp": cp,
+            "has_cp": cp.ne("").astype(float),
+        })
+        idx = pd.MultiIndex.from_frame(out[["account_number", "as_of"]])
+        valid_cp = work_cp[work_cp["cp"].ne("")]
+        distinct_cp = valid_cp.groupby(["account_number", "as_of"])["cp"].nunique()
+        coverage_cp = work_cp.groupby(["account_number", "as_of"])["has_cp"].mean()
+        cov_arr = coverage_cp.reindex(idx).fillna(0.0).to_numpy(dtype=float)
+        cnt_arr = distinct_cp.reindex(idx).fillna(0.0).to_numpy(dtype=float)
+        out["COUNTERPARTY_COVERAGE_W"] = cov_arr
+        out["DISTINCT_COUNTERPARTIES_W"] = np.where(cov_arr > 0.0, cnt_arr, np.nan)
     if vocabulary.get("categorical_encoder") is not None:
         from app.ml.lab.preprocessing import apply_categorical_encoder
         out = apply_categorical_encoder(f, out, vocabulary["categorical_encoder"], unit=unit)

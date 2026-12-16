@@ -29,7 +29,13 @@ import numpy as np
 import pandas as pd
 
 from app.ml.behavioral.model import fit_model, predict_model
-from app.ml.lab.features import build_matrix, definition, selected_features
+from app.ml.lab.features import (
+    ContextType,
+    build_matrix,
+    definition,
+    normalize_context_type,
+    selected_features,
+)
 from app.ml.lab.preprocessing import (
     CATEGORICAL_ENCODING_KEYS,
     IMBALANCE_STRATEGY_KEYS,
@@ -134,9 +140,10 @@ def chronological_split(frame: pd.DataFrame, train_share: float) -> np.ndarray:
     return part
 
 
-def _split_summary(frame: pd.DataFrame, y: np.ndarray, mask: np.ndarray, *, reveal_labels: bool = True) -> dict:
-    dates = frame.transaction_date[mask]
-    available = availability_dates(frame)[mask]
+def _split_summary(frame: pd.DataFrame, y: np.ndarray, mask: np.ndarray, *, reveal_labels: bool = True,
+                   date_col: str = "transaction_date") -> dict:
+    dates = pd.to_datetime(frame[date_col][mask], utc=True)
+    available = availability_dates(frame)[mask] if date_col == "transaction_date" else dates
     result = {"rows": int(mask.sum()), "date_from": dates.min().isoformat() if len(dates) else None,
               "date_to": dates.max().isoformat() if len(dates) else None,
               "availability_from": available.min().isoformat() if len(available) else None,
@@ -144,6 +151,68 @@ def _split_summary(frame: pd.DataFrame, y: np.ndarray, mask: np.ndarray, *, reve
     if reveal_labels:
         result["positives"] = int(y[mask].sum())
     return result
+
+
+def aggregate_aml_units(
+    frame: pd.DataFrame,
+    y: np.ndarray,
+    categories: pd.Series | None,
+) -> tuple[pd.DataFrame, np.ndarray, pd.Series | None, pd.Series]:
+    """Aggregate transaction-level observations/labels to (account_number, calendar week) units.
+
+    Matches behavioral_v1's `_aml()` UTC W-SUN week boundaries so labels and features
+    align 1:1 on `(account_number, as_of)`.
+    """
+    tx_dates = pd.to_datetime(frame["transaction_date"], utc=True, errors="raise")
+    starts = tx_dates.dt.tz_localize(None).dt.to_period("W-SUN").dt.start_time.dt.tz_localize("UTC")
+    week_end = starts + pd.Timedelta(days=7) - pd.Timedelta(seconds=1)
+    work = pd.DataFrame({
+        "account_number": frame["account_number"].to_numpy(),
+        "as_of": week_end.to_numpy(),
+        "y": np.asarray(y, dtype=float),
+        "category": (categories.fillna("").astype(str).str.strip().to_numpy()
+                     if categories is not None else np.full(len(frame), "", dtype=object)),
+    })
+    grouped = work.groupby(["account_number", "as_of"], sort=True)
+    units = grouped.agg(y=("y", "max")).reset_index()
+    units = units.sort_values(["account_number", "as_of"], kind="stable").reset_index(drop=True)
+    y_week = units["y"].to_numpy(dtype=float)
+
+    cats_week: pd.Series | None = None
+    if categories is not None:
+        pos_work = work[(work["y"] == 1) & (work["category"] != "")]
+        if pos_work.empty:
+            cats_week = pd.Series("", index=units.index, dtype="object")
+        else:
+            dominant = (
+                pos_work.groupby(["account_number", "as_of"])["category"]
+                .agg(lambda s: s.value_counts().index[0])
+            )
+            idx = pd.MultiIndex.from_frame(units[["account_number", "as_of"]])
+            cats_week = pd.Series(dominant.reindex(idx).fillna("").to_numpy(), index=units.index, dtype="object")
+
+    unit_frame = pd.DataFrame({
+        "account_number": units["account_number"],
+        "as_of": pd.to_datetime(units["as_of"], utc=True),
+        "transaction_date": pd.to_datetime(units["as_of"], utc=True),
+        "timestamp_precision": "second",
+    })
+    return unit_frame, y_week, cats_week, week_end
+
+
+def split_for_context(frame: pd.DataFrame, train_share: float, context_type: str = "FRAUD") -> tuple[np.ndarray, pd.DataFrame]:
+    """Chronological partition for FRAUD (transactions) or AML (account-weeks)."""
+    ctx = normalize_context_type(context_type)
+    if ctx == "FRAUD":
+        return chronological_split(frame, train_share), frame
+    unit_frame, _, _, _ = aggregate_aml_units(frame, np.zeros(len(frame), dtype=float), None)
+    try:
+        parts = chronological_split(unit_frame, train_share)
+    except LabTrainingError as exc:
+        raise LabTrainingError(
+            f"Konteks AML (agregasi akun-minggu) memerlukan minimal 3 minggu kalender berbeda: {exc}"
+        ) from exc
+    return parts, unit_frame
 
 
 # --- models ------------------------------------------------------------------------------------
@@ -269,7 +338,8 @@ def score(model_key: str, model_text: str, X: pd.DataFrame, *, preprocessing: di
     raise ValueError(f"Unknown model {model_key}")
 
 
-def _importance(model_key: str, model_text: str, top: int = 8, vocabulary: dict | None = None) -> list[dict]:
+def _importance(model_key: str, model_text: str, top: int = 8, vocabulary: dict | None = None,
+                context_type: str = "FRAUD") -> list[dict]:
     if model_key == "logistic_regression":
         m = json.loads(model_text)
         weights = np.asarray(m["coef"], dtype=float)
@@ -277,7 +347,7 @@ def _importance(model_key: str, model_text: str, top: int = 8, vocabulary: dict 
         total = float(np.abs(weights).sum()) or 1.0
         return [{"feature": m["features"][i], "share": float(abs(weights[i]) / total),
                  "direction": "naik" if weights[i] > 0 else "turun",
-                 "definition": definition(m["features"][i], vocabulary)}
+                 "definition": definition(m["features"][i], vocabulary, context_type=context_type)}
                 for i in order]
     if model_key == "lightgbm":
         import lightgbm as lgb
@@ -288,7 +358,7 @@ def _importance(model_key: str, model_text: str, top: int = 8, vocabulary: dict 
         total = float(gain.sum()) or 1.0
         order = np.argsort(-gain)[:top]
         return [{"feature": names[i], "share": float(gain[i] / total), "direction": None,
-                 "definition": definition(names[i], vocabulary)} for i in order if gain[i] > 0]
+                 "definition": definition(names[i], vocabulary, context_type=context_type)} for i in order if gain[i] > 0]
     return []  # Isolation Forest: no label-based importance to report
 
 
@@ -392,8 +462,13 @@ def train_run(
     categorical_encoding: CategoricalEncoding = "frequency",
     scaler: ScalerKind = "standard",
     imbalance_strategy: ImbalanceStrategy = "class_weight",
+    context_type: ContextType = "FRAUD",
 ) -> TrainingOutcome:
     started = time.perf_counter()
+    try:
+        ctx = normalize_context_type(context_type)
+    except ValueError as exc:
+        raise LabTrainingError(str(exc)) from exc
     if not model_keys:
         raise LabTrainingError("Pilih minimal satu model.")
     unknown = set(model_keys) - set(MODELS)
@@ -406,26 +481,43 @@ def train_run(
     if imbalance_strategy not in IMBALANCE_STRATEGY_KEYS:
         raise LabTrainingError(f"Strategi imbalanced data tidak dikenal: {imbalance_strategy}")
     try:
-        requested = selected_features(feature_groups)
+        requested = selected_features(feature_groups, context_type=ctx)
     except ValueError as exc:
         raise LabTrainingError(str(exc)) from exc
     if not requested:
         raise LabTrainingError("Pilih minimal satu kelompok fitur.")
 
-    part = chronological_split(frame, train_share)
+    if ctx == "FRAUD":
+        part = chronological_split(frame, train_share)
+        eval_frame = frame
+        eval_y = y
+        eval_categories = categories
+        train_txn_mask = part == "train"
+    else:
+        unit_frame, eval_y, eval_categories, txn_week_end = aggregate_aml_units(frame, y, categories)
+        try:
+            part = chronological_split(unit_frame, train_share)
+        except LabTrainingError as exc:
+            raise LabTrainingError(
+                f"Konteks AML (agregasi akun-minggu) memerlukan minimal 3 minggu kalender berbeda: {exc}"
+            ) from exc
+        eval_frame = unit_frame
+        max_train_week = unit_frame.loc[part == "train", "as_of"].max()
+        train_txn_mask = (txn_week_end <= max_train_week).to_numpy(dtype=bool)
+
     masks = {name: part == name for name in ("train", "validation", "test")}
     for name, label in (("train", "latih"), ("validation", "validasi")):
-        positives = int(y[masks[name]].sum())
+        positives = int(eval_y[masks[name]].sum())
         if positives == 0 or positives == int(masks[name].sum()):
             raise LabTrainingError(f"Data {label} harus berisi baris positif dan negatif; ubah porsi data latih "
                                    f"atau gunakan dataset dengan rentang waktu label yang lebih luas.")
 
     coverage = {}
-    if categories is not None:
-        values = categories.fillna("").astype(str).str.strip().to_numpy()
+    if eval_categories is not None:
+        values = eval_categories.fillna("").astype(str).str.strip().to_numpy()
         coverage_parts = ("train", "validation", "test") if evaluate_test else ("train", "validation")
         for name in coverage_parts:
-            present = values[masks[name] & (y == 1)]
+            present = values[masks[name] & (eval_y == 1)]
             coverage[name] = {value: int((present == value).sum()) for value in sorted(set(present)) if value}
         absent = sorted(set(coverage["validation"]) - set(coverage["train"]))
         if absent and any(MODELS[key]["kind"] == "supervised" for key in model_keys):
@@ -433,12 +525,24 @@ def train_run(
                                    + ". Tambahkan contoh pada periode latih tanpa mencampur urutan waktu.")
     feature_started = time.perf_counter()
     try:
-        matrix, vocabulary = build_matrix(
-            frame, masks["train"], feature_groups, categorical_encoding=categorical_encoding,
+        built, vocabulary = build_matrix(
+            frame,
+            train_txn_mask,
+            feature_groups,
+            categorical_encoding=categorical_encoding,
+            context_type=ctx,
         )
     except ValueError as exc:
         raise LabTrainingError(str(exc)) from exc
     feature_seconds = time.perf_counter() - feature_started
+
+    if ctx == "AML":
+        # Align AML account-week features onto unit_frame order by (account_number, as_of).
+        built_idx = built.set_index(["account_number", "as_of"])
+        unit_idx = pd.MultiIndex.from_frame(eval_frame[["account_number", "as_of"]])
+        matrix = built_idx.loc[unit_idx].reset_index(drop=True)
+    else:
+        matrix = built
 
     encoder = vocabulary.get("categorical_encoder")
     if isinstance(encoder, dict):
@@ -457,7 +561,7 @@ def train_run(
 
     eval_parts = ("train", "validation", "test") if evaluate_test else ("train", "validation")
     X_raw = {name: matrix.loc[masks[name], features] for name in eval_parts}
-    Y = {name: y[masks[name]] for name in eval_parts}
+    Y = {name: eval_y[masks[name]] for name in eval_parts}
 
     # Centralized preprocessing: fitted STRICTLY on Training (70%) and transformed onto Validation & Testing.
     preprocessing_spec = fit_preprocessing(
@@ -487,9 +591,9 @@ def train_run(
         raise LabTrainingError(str(exc)) from exc
 
     use_class_weight = imbalance_strategy == "class_weight"
-    validation_categories = categories[masks["validation"]].to_numpy() if categories is not None else None
-    test_categories = (categories[masks["test"]].to_numpy()
-                       if evaluate_test and categories is not None else None)
+    validation_categories = eval_categories[masks["validation"]].to_numpy() if eval_categories is not None else None
+    test_categories = (eval_categories[masks["test"]].to_numpy()
+                       if evaluate_test and eval_categories is not None else None)
 
     trained: list[TrainedModel] = []
     summaries: list[dict] = []
@@ -536,7 +640,7 @@ def train_run(
             "validation_curve": validation_curve,
             "validation_by_category": by_category,
             "validation_category_curve": category_curve,
-            "top_features": _importance(key, model_text, vocabulary=vocabulary),
+            "top_features": _importance(key, model_text, vocabulary=vocabulary, context_type=ctx),
         }
         test_curve: list[dict] = []
         if evaluate_test:
@@ -562,18 +666,26 @@ def train_run(
                                     preprocessing=stored_preprocessing))
 
     best = max(summaries, key=lambda s: (s["validation_ranking"]["average_precision"] or -1.0))["key"]
+    unit_desc = (
+        "FRAUD: one row per transaction, features as of that transaction"
+        if ctx == "FRAUD"
+        else "AML: one row per (account, calendar week), aggregated point-in-time"
+    )
     results = {
+        "context_type": ctx,
         "protocol": {
             "split": "chronological_whole_availability_groups", "evaluation": EVALUATION_PROTOCOL, "train_share": train_share,
             "validation_share": round((1 - train_share) / 2, 4), "test_share": round((1 - train_share) / 2, 4),
             "default_threshold": "max F1 on validation", "best_model_rule": "highest validation PR-AUC",
             "categorical_encoding": categorical_encoding, "scaler": scaler, "imbalance_strategy": imbalance_strategy,
-            "seed": seed, "unit": "FRAUD: one row per transaction, features as of that transaction",
+            "context_type": ctx, "seed": seed, "unit": unit_desc,
         },
-        "split": {name: _split_summary(frame, y, mask, reveal_labels=(evaluate_test or name != "test"))
+        "split": {name: _split_summary(eval_frame, eval_y, mask, reveal_labels=(evaluate_test or name != "test"),
+                                       date_col=("transaction_date" if ctx == "FRAUD" else "as_of"))
                   for name, mask in masks.items()},
         "features": {"requested_groups": feature_groups, "used": features, "unusable": unusable,
-                     "definitions": {f: definition(f, vocabulary) for f in features}, "feature_seconds": round(feature_seconds, 2),
+                     "definitions": {f: definition(f, vocabulary, context_type=ctx) for f in features},
+                     "feature_seconds": round(feature_seconds, 2),
                      "vocabulary": vocabulary},
         "preprocessing": {
             **stored_preprocessing,
