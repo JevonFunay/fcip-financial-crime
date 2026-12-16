@@ -164,7 +164,87 @@ export interface LabSuggestion {
   negative_values: string[];
   category_column: string | null;
   date_format: "iso" | "month_first";
+  default_currency?: string | null;
   low_cardinality: Record<string, string[]>;
+}
+
+export interface LabSourceFileMeta {
+  table_name: string;
+  file_name: string;
+  file_format: string;
+  file_sha256: string;
+  file_size_bytes: number;
+  row_count: number;
+  columns: string[];
+  role_guess: string;
+  storage_relpath?: string | null;
+}
+
+export interface LabJoinStepIn {
+  left_table: string;
+  right_table: string;
+  left_key: string;
+  right_key: string;
+  join_type: "left" | "inner";
+  is_label_table: boolean;
+  reason?: string | null;
+}
+
+export interface LabJoinStep extends LabJoinStepIn {
+  estimated_cardinality?: string | null;
+  key_overlap?: number | null;
+  left_coverage?: number | null;
+  rows_before?: number | null;
+  rows_after?: number | null;
+  matched_rows?: number | null;
+  match_rate?: number | null;
+  added_columns?: string[];
+  renamed_columns?: Record<string, string>;
+  explosion_prevented?: boolean;
+  right_duplicates_removed?: number;
+  warning?: string | null;
+}
+
+export interface LabJoinPlan {
+  base_table: string;
+  steps: LabJoinStep[];
+  unjoined_tables: string[];
+  source: string;
+  warnings: string[];
+  result_rows?: number | null;
+  result_columns?: number | null;
+  revision?: number;
+}
+
+export interface LabJoinPlanIn {
+  base_table: string;
+  steps: LabJoinStepIn[];
+  source?: "manual" | "heuristic" | "llm";
+}
+
+export interface LabJoinPlanOut {
+  dataset: LabDataset;
+  join_report: {
+    applied: boolean;
+    base_table: string;
+    tables_joined: string[];
+    skipped_steps: { right_table: string; reason: string }[];
+    result_rows: number;
+    result_columns: number;
+    warnings: string[];
+  };
+}
+
+export interface LabLlmSuggestOut {
+  dataset_id: string;
+  source: "llm" | "heuristic";
+  model_id: string | null;
+  fallback_reason: string | null;
+  summary: string;
+  mapping: LabSuggestion;
+  join_plan: LabJoinPlan | null;
+  field_reasons: Record<string, string>;
+  sample_rows_sent: number;
 }
 
 export interface LabMappingIn {
@@ -242,6 +322,8 @@ export interface LabDataset {
   status: "UPLOADED" | "MAPPED";
   context_type?: LabContextType;
   cleansing_config?: LabCleansingConfig | null;
+  source_files_meta?: LabSourceFileMeta[] | null;
+  join_plan?: LabJoinPlan | null;
   has_eda?: boolean;
   feature_recommendations?: Record<string, LabFeatureRecommendation>;
   uploaded_by_email: string | null;

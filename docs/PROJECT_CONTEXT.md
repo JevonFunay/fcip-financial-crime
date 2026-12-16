@@ -2867,3 +2867,28 @@ Reversible heuristic choices (flagged as engineering defaults, not numbers from 
   keys/timestamps/labels; saved `fitted_values` are frozen into `cleansing_config` and
   `model_card.training_data.cleansing_snapshot` and replayed identically on monitoring
   files without label columns (`0018_lab_eda_cleansing_context`).
+
+
+**ML Lab Phase 5: Multi-Table Auto-Join & LLM Auto-Suggest (AS-40, 16 December 2026).**
+Adds raw multi-table upload, auto-join, LLM-assisted join/mapping recommendation with
+deterministic fallback, and multi-file label-free monitoring (`0019_lab_multitable_join`)
+while maintaining 100% single-file backward compatibility and leaving the synthetic
+generator and shared `Tiny`/`Small` datasets untouched. Reversible heuristic choices
+(flagged as engineering defaults, not numbers from FRD/TRD):
+- `guard_lab_dataset_contract()` allows updating materialized joined CSV bytes ONLY on
+  multi-table datasets (`jsonb_array_length(source_files_meta) > 1`) when `join_plan`
+  changes BEFORE any `lab_evaluation_protocol` or `lab_run` exists; single-file datasets
+  and all post-training datasets remain strictly database-immutable (`LAB_SOURCE_IMMUTABLE`).
+- Multi-table key inference samples up to `5,000` unique non-empty values per column,
+  requires `>= 5%` value overlap and combined alias/overlap/uniqueness score `>= 0.30`;
+  row-explosion protection deduplicates duplicate right-side keys (`keep="first"`) when
+  estimated output exceeds `max(1.5 × left_rows, left_rows + 50)` or `MAX_ROWS`, always
+  emitting explicit Indonesian warnings.
+- Inference table matching resolves renamed files via exact stem, prefix containment,
+  or column-schema Jaccard similarity `>= 0.45`, skipping `is_label_table=True` steps
+  automatically and allowing an already-joined single monitoring file when all mapped
+  feature columns are present.
+- LLM auto-suggest sends strictly metadata + at most `5` sample rows (`<= 80` chars/cell)
+  using `LAB_LLM_*` (or falling back to `NARRATIVE_LLM_*`), strips any hallucinated
+  column/table names, and falls back deterministically to Indonesian/English banking
+  heuristics if unconfigured, unreachable, or returning malformed JSON.

@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from app.ml.behavioral.features import build_features
 from app.ml.lab.features import UNIT, definition, normalize_context_type
+from app.ml.lab.llm_assist import heuristic_suggest_mapping, suggest_pipeline_with_llm
 from app.ml.lab.mapping import (
     LabDataError,
     apply_cleansing,
@@ -46,6 +47,14 @@ from app.ml.lab.mapping import (
     profile_dataset,
     read_table_bytes,
     suggest,
+)
+from app.ml.lab.multitable import (
+    execute_join_plan,
+    frame_to_csv_bytes,
+    infer_join_plan,
+    load_persisted_source_tables,
+    parse_uploaded_tables,
+    persist_source_files,
 )
 from app.ml.lab.scoring import (
     EXPLANATION_METHOD,
@@ -103,20 +112,93 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def create_dataset(db: Session, *, actor: User, file_name: str, raw_bytes: bytes, name: str | None) -> LabDataset:
-    frame, file_format = read_table_bytes(raw_bytes)
+def create_dataset(
+    db: Session,
+    *,
+    actor: User,
+    file_name: str | None = None,
+    raw_bytes: bytes | None = None,
+    name: str | None = None,
+    uploads: list[tuple[str, bytes]] | None = None,
+) -> LabDataset:
+    if uploads is None:
+        if file_name is None or raw_bytes is None:
+            raise LabDataError("Unggah minimal satu file CSV atau Parquet.")
+        uploads = [(file_name, raw_bytes)]
+    if not uploads:
+        raise LabDataError("Unggah minimal satu file CSV atau Parquet.")
+
+    if len(uploads) == 1:
+        single_name, single_bytes = uploads[0]
+        frame, file_format = read_table_bytes(single_bytes)
+        suggested, _ = heuristic_suggest_mapping(frame)
+        dataset = LabDataset(
+            name=(name or "").strip() or single_name,
+            file_name=single_name,
+            file_sha256=_sha256(single_bytes),
+            file_size_bytes=len(single_bytes),
+            raw_file=single_bytes,
+            file_format=file_format,
+            row_count=len(frame),
+            columns=[str(c) for c in frame.columns],
+            preview=frame.head(8).to_dict("records"),
+            suggestion=suggested,
+            eda_report=profile_dataset(frame),
+            source_files_meta=None,
+            join_plan=None,
+            context_type="FRAUD",
+            status=LAB_DATASET_UPLOADED,
+            uploaded_by=actor.id,
+            correlation_id=uuid.uuid4(),
+        )
+        protocol = _protocol(db, dataset.file_sha256)
+        if protocol is not None and not protocol.legacy_exposed:
+            # Exact duplicate uploads adopt the first source contract; their UI
+            # cannot create a new mapping or a new final partition.
+            dataset.mapping = deepcopy(protocol.mapping_snapshot)
+            dataset.validation = apply_mapping(frame, dataset.mapping).report
+            dataset.eda_report = profile_dataset(frame, dataset.mapping)
+            dataset.status = LAB_DATASET_MAPPED
+        db.add(dataset)
+        db.flush()
+        record_transition(db, correlation_id=dataset.correlation_id, actor=actor, object_type=OBJECT_LAB_DATASET,
+                          object_id=dataset.id, from_state=None, to_state=LAB_DATASET_UPLOADED,
+                          reason=(f"Lab dataset {single_name} uploaded ({file_format}): {len(frame):,} rows, "
+                                  f"{len(frame.columns)} columns"),
+                          details={"file_sha256": dataset.file_sha256, "file_size_bytes": len(single_bytes),
+                                   "file_format": file_format})
+        db.commit()
+        db.refresh(dataset)
+        return dataset
+
+    # Multi-file upload: parse raw tables, infer & execute auto-join, persist raw files for re-join.
+    tables, meta_list, raw_by_table = parse_uploaded_tables(uploads)
+    inferred_plan = infer_join_plan(tables)
+    joined = execute_join_plan(tables, inferred_plan, for_monitoring=False)
+    frame = joined.frame
+    joined_bytes = frame_to_csv_bytes(frame)
+    dataset_id = uuid.uuid4()
+    persisted_meta = persist_source_files(dataset_id, meta_list, raw_by_table)
+    suggested, _ = heuristic_suggest_mapping(frame)
+
+    base_name = joined.plan["base_table"]
+    display_file_name = f"{base_name}_joined_{len(uploads)}tables.csv"
+    default_dataset_name = f"{base_name} ({len(uploads)} tabel)"
     dataset = LabDataset(
-        name=(name or "").strip() or file_name,
-        file_name=file_name,
-        file_sha256=_sha256(raw_bytes),
-        file_size_bytes=len(raw_bytes),
-        raw_file=raw_bytes,
-        file_format=file_format,
+        id=dataset_id,
+        name=(name or "").strip() or default_dataset_name,
+        file_name=display_file_name,
+        file_sha256=_sha256(joined_bytes),
+        file_size_bytes=len(joined_bytes),
+        raw_file=joined_bytes,
+        file_format="csv",
         row_count=len(frame),
         columns=[str(c) for c in frame.columns],
         preview=frame.head(8).to_dict("records"),
-        suggestion=suggest(frame),
+        suggestion=suggested,
         eda_report=profile_dataset(frame),
+        source_files_meta=persisted_meta,
+        join_plan=joined.plan,
         context_type="FRAUD",
         status=LAB_DATASET_UPLOADED,
         uploaded_by=actor.id,
@@ -124,23 +206,149 @@ def create_dataset(db: Session, *, actor: User, file_name: str, raw_bytes: bytes
     )
     protocol = _protocol(db, dataset.file_sha256)
     if protocol is not None and not protocol.legacy_exposed:
-        # Exact duplicate uploads adopt the first source contract; their UI
-        # cannot create a new mapping or a new final partition.
         dataset.mapping = deepcopy(protocol.mapping_snapshot)
         dataset.validation = apply_mapping(frame, dataset.mapping).report
         dataset.eda_report = profile_dataset(frame, dataset.mapping)
         dataset.status = LAB_DATASET_MAPPED
     db.add(dataset)
     db.flush()
-    record_transition(db, correlation_id=dataset.correlation_id, actor=actor, object_type=OBJECT_LAB_DATASET,
-                      object_id=dataset.id, from_state=None, to_state=LAB_DATASET_UPLOADED,
-                      reason=(f"Lab dataset {file_name} uploaded ({file_format}): {len(frame):,} rows, "
-                              f"{len(frame.columns)} columns"),
-                      details={"file_sha256": dataset.file_sha256, "file_size_bytes": len(raw_bytes),
-                               "file_format": file_format})
+    record_transition(
+        db,
+        correlation_id=dataset.correlation_id,
+        actor=actor,
+        object_type=OBJECT_LAB_DATASET,
+        object_id=dataset.id,
+        from_state=None,
+        to_state=LAB_DATASET_UPLOADED,
+        reason=(
+            f"Multi-table lab dataset uploaded ({len(uploads)} files, base '{base_name}'): "
+            f"{len(frame):,} joined rows, {len(frame.columns)} columns"
+        ),
+        details={
+            "file_sha256": dataset.file_sha256,
+            "source_files": [m["file_name"] for m in persisted_meta],
+            "base_table": base_name,
+            "join_steps": len(joined.plan.get("steps") or []),
+            "warnings": joined.plan.get("warnings") or [],
+        },
+    )
     db.commit()
     db.refresh(dataset)
     return dataset
+
+
+def apply_join_plan(
+    db: Session,
+    dataset: LabDataset,
+    plan_in: dict,
+    *,
+    actor: User,
+) -> tuple[LabDataset, dict]:
+    """Update multi-table join_plan before training, regenerate joined CSV, and refresh preview/EDA."""
+    if not dataset.source_files_meta or len(dataset.source_files_meta) < 2:
+        raise LabConflict("Dataset ini adalah unggahan file tunggal dan tidak memiliki multi-tabel untuk digabungkan.")
+    _source_lock(db, dataset.file_sha256)
+    protocol = _protocol(db, dataset.file_sha256, lock=True)
+    has_run = db.scalar(select(LabRun.id).where(LabRun.dataset_id == dataset.id).limit(1)) is not None
+    if protocol is not None or has_run:
+        raise LabConflict("Rencana join sudah dikunci setelah pelatihan dimulai; unggah dataset baru untuk mengubah join.")
+
+    tables = load_persisted_source_tables(dataset.id, dataset.source_files_meta)
+    next_revision = int((dataset.join_plan or {}).get("revision") or 1) + 1
+    candidate_plan = {
+        "base_table": plan_in["base_table"],
+        "steps": plan_in.get("steps") or [],
+        "source": plan_in.get("source") or "manual",
+        "revision": next_revision,
+    }
+    joined = execute_join_plan(tables, candidate_plan, for_monitoring=False)
+    frame = joined.frame
+    joined_bytes = frame_to_csv_bytes(frame)
+    new_sha = _sha256(joined_bytes)
+    suggested, _ = heuristic_suggest_mapping(frame)
+
+    previous_status = dataset.status
+    dataset.file_sha256 = new_sha
+    dataset.file_size_bytes = len(joined_bytes)
+    dataset.raw_file = joined_bytes
+    dataset.file_format = "csv"
+    dataset.row_count = len(frame)
+    dataset.columns = [str(c) for c in frame.columns]
+    dataset.preview = frame.head(8).to_dict("records")
+    dataset.suggestion = suggested
+    dataset.join_plan = joined.plan
+    dataset.mapping = None
+    dataset.validation = None
+    dataset.cleansing_config = None
+    dataset.eda_report = profile_dataset(frame)
+    dataset.status = LAB_DATASET_UPLOADED
+
+    existing_proto = _protocol(db, new_sha)
+    if existing_proto is not None and not existing_proto.legacy_exposed:
+        dataset.mapping = deepcopy(existing_proto.mapping_snapshot)
+        dataset.validation = apply_mapping(frame, dataset.mapping).report
+        dataset.eda_report = profile_dataset(frame, dataset.mapping)
+        dataset.status = LAB_DATASET_MAPPED
+
+    record_transition(
+        db,
+        correlation_id=dataset.correlation_id,
+        actor=actor,
+        object_type=OBJECT_LAB_DATASET,
+        object_id=dataset.id,
+        from_state=previous_status,
+        to_state=dataset.status,
+        action="LAB_DATASET_JOIN_UPDATED",
+        reason=(
+            f"Join plan updated (rev {next_revision}, base '{joined.plan['base_table']}', "
+            f"{len(joined.plan['steps'])} steps): {len(frame):,} rows, {len(frame.columns)} columns"
+        ),
+        details={"join_plan": joined.plan, "file_sha256": new_sha},
+    )
+    db.commit()
+    db.refresh(dataset)
+    return dataset, joined.report
+
+
+def suggest_with_llm(db: Session, dataset: LabDataset, *, actor: User) -> dict:
+    """Return LLM (or deterministic heuristic fallback) suggestions for join plan & column mapping."""
+    frame, _ = read_table_bytes(dataset.raw_file)
+    tables = None
+    if dataset.source_files_meta and len(dataset.source_files_meta) > 1:
+        try:
+            tables = load_persisted_source_tables(dataset.id, dataset.source_files_meta)
+        except LabDataError:
+            tables = None
+
+    suggestion = suggest_pipeline_with_llm(
+        joined_frame=frame,
+        tables=tables,
+        source_files_meta=dataset.source_files_meta,
+        current_join_plan=dataset.join_plan,
+    )
+    record_transition(
+        db,
+        correlation_id=dataset.correlation_id,
+        actor=actor,
+        object_type=OBJECT_LAB_DATASET,
+        object_id=dataset.id,
+        from_state=dataset.status,
+        to_state=dataset.status,
+        action="LAB_LLM_SUGGESTED",
+        reason=(
+            f"Auto-suggest executed via {suggestion['source']}"
+            + (f" ({suggestion['model_id']})" if suggestion.get("model_id") else "")
+            + f": {len(suggestion['mapping']['fields'])} fields suggested"
+        ),
+        details={
+            "source": suggestion["source"],
+            "model_id": suggestion.get("model_id"),
+            "sample_rows_sent": suggestion.get("sample_rows_sent", 0),
+            "fallback_reason": suggestion.get("fallback_reason"),
+        },
+    )
+    db.commit()
+    return {"dataset_id": dataset.id, **suggestion}
 
 
 def _json_hash(value) -> str:
@@ -164,9 +372,10 @@ def _protocol(db: Session, checksum: str, *, lock: bool = False) -> LabEvaluatio
 
 def _code_hashes() -> dict:
     app = Path(__file__).resolve().parents[1]
-    names = ("ml/lab/trainer.py", "ml/lab/features.py", "ml/lab/mapping.py", "ml/lab/preprocessing.py", "ml/lab/readiness.py",
-             "ml/behavioral/features.py", "ml/behavioral/transaction_context.py", "ml/behavioral/model.py", "ml/behavioral/standardize.py",
-             "services/tabular.py", "services/lab.py")
+    names = ("ml/lab/trainer.py", "ml/lab/features.py", "ml/lab/mapping.py", "ml/lab/preprocessing.py",
+             "ml/lab/readiness.py", "ml/lab/multitable.py", "ml/lab/llm_assist.py",
+             "ml/behavioral/features.py", "ml/behavioral/transaction_context.py", "ml/behavioral/model.py",
+             "ml/behavioral/standardize.py", "services/tabular.py", "services/lab.py")
     return {name: _sha256((app / name).read_bytes()) for name in names}
 
 
@@ -372,6 +581,8 @@ def train(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> Lab
     snapshot = {**deepcopy(config), "context_type": context_type, "protocol_version": EVALUATION_PROTOCOL,
                 "source_file_sha256": dataset.file_sha256, "mapping_snapshot": deepcopy(protocol.mapping_snapshot),
                 "mapping_sha256": protocol.mapping_sha256, "cleansing_snapshot": cleansing_snapshot,
+                "join_plan_snapshot": deepcopy(dataset.join_plan),
+                "source_files_meta": deepcopy(dataset.source_files_meta),
                 "validation_snapshot": deepcopy(mapped.report),
                 "split_sha256": _split_hash(split_frame, parts, context_type), "code_sha256": code_hashes,
                 "candidate_sha256": {c.model_key: _candidate_hash(c) for c in candidates}}
@@ -491,6 +702,8 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
     report = run.config["validation_snapshot"]
     mapping = run.config["mapping_snapshot"]
     cleansing_snapshot = run.config.get("cleansing_snapshot")
+    join_plan_snapshot = run.config.get("join_plan_snapshot") if run.config.get("join_plan_snapshot") is not None else dataset.join_plan
+    source_files_snapshot = run.config.get("source_files_meta") if run.config.get("source_files_meta") is not None else dataset.source_files_meta
     card = {
         "version": version_name,
         "artefact_type": candidate.artefact_type,
@@ -526,6 +739,8 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
             "fields": mapping.get("fields"), "split": run.results.get("split"),
             "mapping_snapshot": mapping, "mapping_sha256": run.config["mapping_sha256"],
             "cleansing_snapshot": deepcopy(cleansing_snapshot) if cleansing_snapshot is not None else None,
+            "join_plan_snapshot": deepcopy(join_plan_snapshot) if join_plan_snapshot is not None else None,
+            "source_files_meta": deepcopy(source_files_snapshot) if source_files_snapshot is not None else None,
             "protocol_id": str(protocol.id), "protocol_version": EVALUATION_PROTOCOL,
         },
         # Flat keys, so the existing model cards in the UI show them like any version's validation.
@@ -817,8 +1032,8 @@ def _ensure_account_proxies(db: Session, accepted) -> int:
     return len(missing)
 
 
-def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | None]:
-    """Use the approved model's frozen mapping & cleansing provenance, never a mutable later change."""
+def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | None, dict | None, list[dict] | None]:
+    """Use the approved model's frozen mapping, cleansing & join provenance, never a mutable later change."""
     active = list(db.scalars(select(ModelVersion).where(ModelVersion.state == RuleState.ACTIVE,
                                                        ModelVersion.artefact_type.in_(LAB_ARTEFACTS))))
     matching = [v for v in active if v.model_card.get("training_data", {}).get("dataset_id") == str(dataset.id)
@@ -829,63 +1044,130 @@ def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | No
         if not mapping or _json_hash(mapping) != data.get("mapping_sha256"):
             raise LabConflict("Model lama tidak memiliki snapshot pemetaan lengkap; siapkan versi baru sebelum monitoring file sumber.")
         cleansing = data.get("cleansing_snapshot")
-        return deepcopy(mapping), deepcopy(cleansing) if cleansing is not None else None
+        join_plan = data.get("join_plan_snapshot") if data.get("join_plan_snapshot") is not None else dataset.join_plan
+        source_meta = data.get("source_files_meta") if data.get("source_files_meta") is not None else dataset.source_files_meta
+        return (
+            deepcopy(mapping),
+            deepcopy(cleansing) if cleansing is not None else None,
+            deepcopy(join_plan) if join_plan is not None else None,
+            deepcopy(source_meta) if source_meta is not None else None,
+        )
     if active:
         raise LabConflict("Dataset ini bukan sumber model ACTIVE; pilih dataset yang pemetaannya disetujui bersama model.")
     protocol = _protocol(db, dataset.file_sha256)
     if protocol is not None:
         if protocol.legacy_exposed or not protocol.mapping_snapshot:
             raise LabConflict("Sumber lama tidak memiliki kontrak pemetaan monitoring yang dibekukan.")
-        return deepcopy(protocol.mapping_snapshot), deepcopy(dataset.cleansing_config)
+        return (
+            deepcopy(protocol.mapping_snapshot),
+            deepcopy(dataset.cleansing_config),
+            deepcopy(dataset.join_plan),
+            deepcopy(dataset.source_files_meta),
+        )
     if dataset.mapping is None:
         raise LabConflict("Petakan kolom dataset ini terlebih dahulu; pemantauan memakai pemetaan yang sama.")
-    return deepcopy(dataset.mapping), deepcopy(dataset.cleansing_config)
+    return (
+        deepcopy(dataset.mapping),
+        deepcopy(dataset.cleansing_config),
+        deepcopy(dataset.join_plan),
+        deepcopy(dataset.source_files_meta),
+    )
 
 
 def _monitor_mapping(db: Session, dataset: LabDataset) -> dict:
-    mapping, _ = _monitor_contract(db, dataset)
+    mapping, _, _, _ = _monitor_contract(db, dataset)
     return mapping
 
 
-def monitor_upload(db: Session, dataset: LabDataset, *, actor: User, file_name: str, raw_bytes: bytes) -> dict:
-    """Ingest a new file in this dataset's layout as a monitored batch, then run detection:
-    every ACTIVE rule, then every ACTIVE model (and ML_SCORE alerts when switched on)."""
+def monitor_upload(
+    db: Session,
+    dataset: LabDataset,
+    *,
+    actor: User,
+    file_name: str | None = None,
+    raw_bytes: bytes | None = None,
+    uploads: list[tuple[str, bytes]] | None = None,
+) -> dict:
+    """Ingest 1 or more raw files in this dataset's layout (replaying join_plan without label table +
+    mapping + cleansing_config), then run every ACTIVE rule and ACTIVE model."""
     from app.services.detection.registry import run_all_rule_patterns
     from app.services.ingestion import DuplicateBatchError, IngestionFileError, ingest_transactions_csv, register_batch
     from app.services.ml_scoring import run_ml_scoring
 
-    mapping, cleansing_snapshot = _monitor_contract(db, dataset)
+    if uploads is None:
+        if file_name is None or raw_bytes is None:
+            raise LabDataError("Unggah minimal satu file monitoring CSV atau Parquet.")
+        uploads = [(file_name, raw_bytes)]
+    if not uploads:
+        raise LabDataError("Unggah minimal satu file monitoring CSV atau Parquet.")
+
+    mapping, cleansing_snapshot, join_plan_snapshot, source_files_meta = _monitor_contract(db, dataset)
     started = time.perf_counter()
-    raw, file_format = read_table_bytes(raw_bytes)
-    mapped = map_for_monitoring(raw, mapping, cleansing_config=cleansing_snapshot)
-    effective_raw = mapped.cleaned_raw if mapped.cleaned_raw is not None else raw
+
+    if len(uploads) == 1:
+        effective_name, batch_bytes = uploads[0]
+        raw_df, file_format = read_table_bytes(batch_bytes)
+        if join_plan_snapshot and join_plan_snapshot.get("steps"):
+            tname = Path(effective_name).stem.lower()
+            mapped = map_for_monitoring(
+                {tname: raw_df},
+                mapping,
+                cleansing_config=cleansing_snapshot,
+                join_plan=join_plan_snapshot,
+                source_files_meta=source_files_meta,
+            )
+        else:
+            mapped = map_for_monitoring(raw_df, mapping, cleansing_config=cleansing_snapshot)
+        effective_raw = mapped.cleaned_raw if mapped.cleaned_raw is not None else raw_df
+    else:
+        tables, meta_list, _ = parse_uploaded_tables(uploads)
+        mapped = map_for_monitoring(
+            tables,
+            mapping,
+            cleansing_config=cleansing_snapshot,
+            join_plan=join_plan_snapshot,
+            source_files_meta=source_files_meta,
+        )
+        effective_raw = mapped.cleaned_raw
+        if effective_raw is None:
+            raise LabDataError("Gagal menggabungkan file monitoring multi-tabel.")
+        effective_name = f"{uploads[0][0]} (+{len(uploads) - 1} tabel)"
+        file_format = "csv"
+        # Deterministic composite batch digest across all uploaded files for duplicate-batch checks.
+        manifest = json.dumps(
+            sorted((m["file_name"], m["file_sha256"]) for m in meta_list),
+            separators=(",", ":"),
+        ).encode("utf-8")
+        batch_bytes = manifest
+
     proxies = _ensure_account_proxies(db, mapped.frame) if len(mapped.frame) else 0
     content = _canonical_csv(effective_raw, mapping, mapped.frame)
     try:
-        batch = register_batch(db, actor=actor, file_name=file_name, raw_bytes=raw_bytes,
+        batch = register_batch(db, actor=actor, file_name=effective_name, raw_bytes=batch_bytes,
                                source_system=MONITOR_SOURCE_SYSTEM, business_date=datetime.now(timezone.utc).date(),
                                expected_records=len(effective_raw))
     except DuplicateBatchError as exc:
         db.rollback()
         raise LabConflict(f"File ini sudah pernah diunggah untuk pemantauan hari ini: {exc}") from exc
     try:
-        summary = ingest_transactions_csv(db, file_name=file_name, content=content, batch=batch, actor=actor)
+        summary = ingest_transactions_csv(db, file_name=effective_name, content=content, batch=batch, actor=actor)
     except IngestionFileError as exc:
         db.rollback()
         raise LabDataError(f"Ingestion gagal: {exc}") from exc
     record_transition(db, correlation_id=dataset.correlation_id, actor=actor, object_type=OBJECT_LAB_DATASET,
                       object_id=dataset.id, from_state=dataset.status, to_state=dataset.status,
                       action="LAB_MONITOR_UPLOAD",
-                      reason=(f"{file_name} ({file_format}) ingested in this dataset's layout as {summary.batch_ref}: "
+                      reason=(f"{effective_name} ({file_format}) ingested in this dataset's layout as {summary.batch_ref}: "
                               f"{summary.accepted:,} accepted, {summary.quarantined:,} quarantined, "
                               f"{proxies:,} account proxies created"),
                       details={"batch_ref": summary.batch_ref, "file_format": file_format,
+                               "uploaded_files": [fn for fn, _ in uploads],
                                "account_proxies_created": proxies})
     db.commit()
     rules = run_all_rule_patterns(db, actor=actor)
     ml = run_ml_scoring(db, actor=actor)
     return {
-        "file_name": file_name, "file_format": file_format, "mapping_report": mapped.report,
+        "file_name": effective_name, "file_format": file_format, "mapping_report": mapped.report,
         "batch_ref": summary.batch_ref, "batch_status": summary.batch_status, "total_rows": summary.total_rows,
         "accepted": summary.accepted, "quarantined": summary.quarantined,
         "quarantine_preview": [p.model_dump() for p in summary.quarantine_preview],

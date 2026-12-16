@@ -67,7 +67,62 @@ class LabSuggestion(BaseModel):
     negative_values: list[str] = []
     category_column: str | None
     date_format: Literal["iso", "month_first"]
+    default_currency: str | None = None
     low_cardinality: dict[str, list[str]]
+
+
+class SourceFileMeta(BaseModel):
+    table_name: str
+    file_name: str
+    file_format: str
+    file_sha256: str
+    file_size_bytes: int
+    row_count: int
+    columns: list[str]
+    role_guess: str = "reference"
+    storage_relpath: str | None = None
+
+
+class JoinStepIn(BaseModel):
+    left_table: str = Field(min_length=1)
+    right_table: str = Field(min_length=1)
+    left_key: str = Field(min_length=1)
+    right_key: str = Field(min_length=1)
+    join_type: Literal["left", "inner"] = "left"
+    is_label_table: bool = False
+    reason: str | None = None
+
+
+class JoinStep(JoinStepIn):
+    estimated_cardinality: str | None = None
+    key_overlap: float | None = None
+    left_coverage: float | None = None
+    rows_before: int | None = None
+    rows_after: int | None = None
+    matched_rows: int | None = None
+    match_rate: float | None = None
+    added_columns: list[str] = Field(default_factory=list)
+    renamed_columns: dict[str, str] = Field(default_factory=dict)
+    explosion_prevented: bool = False
+    right_duplicates_removed: int = 0
+    warning: str | None = None
+
+
+class LabJoinPlan(BaseModel):
+    base_table: str
+    steps: list[JoinStep] = Field(default_factory=list)
+    unjoined_tables: list[str] = Field(default_factory=list)
+    source: str = "heuristic"
+    warnings: list[str] = Field(default_factory=list)
+    result_rows: int | None = None
+    result_columns: int | None = None
+    revision: int = 1
+
+
+class LabJoinPlanIn(BaseModel):
+    base_table: str = Field(min_length=1)
+    steps: list[JoinStepIn] = Field(default_factory=list)
+    source: Literal["manual", "heuristic", "llm"] = "manual"
 
 
 class LabMappingIn(BaseModel):
@@ -104,6 +159,8 @@ class LabDatasetOut(BaseModel):
     status: str
     context_type: str = "FRAUD"
     cleansing_config: dict | None = None
+    source_files_meta: list[SourceFileMeta] | None = None
+    join_plan: LabJoinPlan | None = None
     has_eda: bool = False
     feature_recommendations: dict = Field(default_factory=dict)
     uploaded_by_email: str | None
@@ -111,6 +168,23 @@ class LabDatasetOut(BaseModel):
     runs: list[LabRunSummary] = []
     evaluation: dict = {}
     imbalance: dict | None = None
+
+
+class LabJoinPlanOut(BaseModel):
+    dataset: LabDatasetOut
+    join_report: dict
+
+
+class LabLlmSuggestOut(BaseModel):
+    dataset_id: uuid.UUID
+    source: Literal["llm", "heuristic"]
+    model_id: str | None = None
+    fallback_reason: str | None = None
+    summary: str
+    mapping: LabSuggestion
+    join_plan: dict | None = None
+    field_reasons: dict[str, str] = Field(default_factory=dict)
+    sample_rows_sent: int = 0
 
 
 class LabCleansingConfigIn(BaseModel):

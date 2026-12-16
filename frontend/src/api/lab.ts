@@ -3,6 +3,9 @@ import type {
   LabCleansingResponse,
   LabDataset,
   LabEdaResponse,
+  LabJoinPlanIn,
+  LabJoinPlanOut,
+  LabLlmSuggestOut,
   LabMappingIn,
   LabModelsResponse,
   LabMonitorResult,
@@ -28,11 +31,26 @@ export async function fetchLabDataset(id: string): Promise<LabDataset> {
   return data;
 }
 
-export async function uploadLabDataset(file: File, name: string): Promise<LabDataset> {
+export async function uploadLabDataset(files: File | File[], name: string): Promise<LabDataset> {
+  const list = Array.isArray(files) ? files : [files];
   const form = new FormData();
-  form.append("file", file);
+  if (list.length === 1) {
+    form.append("file", list[0]);
+  } else {
+    for (const f of list) form.append("files", f);
+  }
   if (name.trim()) form.append("name", name.trim());
   const { data } = await apiClient.post<LabDataset>("/lab/datasets", form);
+  return data;
+}
+
+export async function applyLabJoinPlan(id: string, plan: LabJoinPlanIn): Promise<LabJoinPlanOut> {
+  const { data } = await apiClient.post<LabJoinPlanOut>(`/lab/datasets/${id}/join-plan`, plan);
+  return data;
+}
+
+export async function suggestLabWithLlm(id: string): Promise<LabLlmSuggestOut> {
+  const { data } = await apiClient.post<LabLlmSuggestOut>(`/lab/datasets/${id}/suggest-llm`);
   return data;
 }
 
@@ -110,9 +128,14 @@ export async function setLabModelAlerts(enabled: boolean, reason: string): Promi
   return data;
 }
 
-export async function monitorLabDataset(id: string, file: File): Promise<LabMonitorResult> {
+export async function monitorLabDataset(id: string, files: File | File[]): Promise<LabMonitorResult> {
+  const list = Array.isArray(files) ? files : [files];
   const form = new FormData();
-  form.append("file", file);
+  if (list.length === 1) {
+    form.append("file", list[0]);
+  } else {
+    for (const f of list) form.append("files", f);
+  }
   const { data } = await apiClient.post<LabMonitorResult>(`/lab/datasets/${id}/monitor`, form);
   return data;
 }

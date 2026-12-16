@@ -90,8 +90,12 @@ MIN_PER_CLASS = 30
 # Upper end of the capstone brief's synthetic dataset (300k–500k transactions).
 # Training runs inside the request until a background job runner exists.
 MAX_ROWS = 500_000
-DIRECTION_SYNONYMS = {"DR": "DEBIT", "D": "DEBIT", "WITHDRAWAL": "DEBIT", "OUTGOING": "DEBIT", "KELUAR": "DEBIT",
-                      "CR": "CREDIT", "C": "CREDIT", "DEPOSIT": "CREDIT", "INCOMING": "CREDIT", "MASUK": "CREDIT"}
+DIRECTION_SYNONYMS = {
+    "DR": "DEBIT", "DB": "DEBIT", "D": "DEBIT", "WITHDRAWAL": "DEBIT", "OUTGOING": "DEBIT",
+    "KELUAR": "DEBIT", "TARIK": "DEBIT", "DEBET": "DEBIT",
+    "CR": "CREDIT", "C": "CREDIT", "DEPOSIT": "CREDIT", "INCOMING": "CREDIT",
+    "MASUK": "CREDIT", "KREDIT": "CREDIT", "SETOR": "CREDIT",
+}
 CLEANSING_ACTIONS = ("none", "median", "mean", "mode", "UNKNOWN", "drop_rows")
 _IDENTIFIER_FIELDS = {"transaction_ref", "account_number"}
 _REQUIRED_CANONICAL_FIELDS = set(REQUIRED_FIELDS) | {"transaction_ref"}
@@ -713,17 +717,82 @@ class MonitoringData:
     cleaned_raw: pd.DataFrame | None = None
 
 
-def map_for_monitoring(raw: pd.DataFrame, mapping: dict, cleansing_config: dict | None = None) -> MonitoringData:
-    """A new file in a training dataset's layout, mapped for monitoring.
+def map_for_monitoring(
+    raw: pd.DataFrame | dict[str, pd.DataFrame],
+    mapping: dict,
+    cleansing_config: dict | None = None,
+    *,
+    join_plan: dict | None = None,
+    source_files_meta: list[dict] | None = None,
+) -> MonitoringData:
+    """New file(s) in a training dataset's layout, mapped for monitoring.
 
-    Only the transaction fields are used. A label or category column in the
-    file is ignored: live data is never scored with its answers in sight.
-    When `cleansing_config` is supplied, the exact same deduplication and
-    frozen training imputations are replayed without touching any label column.
+    Supports both a single DataFrame (backward-compatible) and a dict of raw
+    multi-table DataFrames. When `join_plan` is present and multiple tables are
+    supplied, label tables (`is_label_table=True`) are skipped automatically and
+    feature tables are joined identically to training before cleansing & mapping.
     """
-    cleaned, cleansing_report = apply_cleansing(raw, cleansing_config, mapping=mapping, for_monitoring=True)
+    join_report: dict | None = None
+    if isinstance(raw, dict):
+        if len(raw) == 1 and not (join_plan and join_plan.get("steps")):
+            raw_df = next(iter(raw.values()))
+        elif len(raw) == 1 and join_plan and join_plan.get("steps"):
+            # Allow uploading a single already-joined table if it already has all required feature columns.
+            only_df = next(iter(raw.values()))
+            mapped_cols = {v for v in (mapping.get("fields") or {}).values() if v}
+            if mapped_cols.issubset(set(only_df.columns)):
+                raw_df = only_df
+                join_report = {
+                    "applied": False,
+                    "note": "File monitoring tunggal sudah memuat semua kolom fitur terpetakan; langkah join dilewati.",
+                }
+            else:
+                from app.ml.lab.multitable import execute_join_plan
+
+                joined = execute_join_plan(
+                    raw,
+                    join_plan,
+                    for_monitoring=True,
+                    mapping=mapping,
+                    source_files_meta=source_files_meta,
+                )
+                raw_df = joined.frame
+                join_report = joined.report
+        elif join_plan and join_plan.get("steps"):
+            from app.ml.lab.multitable import execute_join_plan
+
+            joined = execute_join_plan(
+                raw,
+                join_plan,
+                for_monitoring=True,
+                mapping=mapping,
+                source_files_meta=source_files_meta,
+            )
+            raw_df = joined.frame
+            join_report = joined.report
+        else:
+            from app.ml.lab.multitable import execute_join_plan, infer_join_plan
+
+            inferred = infer_join_plan(raw)
+            joined = execute_join_plan(raw, inferred, for_monitoring=True, mapping=mapping)
+            raw_df = joined.frame
+            join_report = joined.report
+    else:
+        raw_df = raw
+
+    cleaned, cleansing_report = apply_cleansing(raw_df, cleansing_config, mapping=mapping, for_monitoring=True)
     fields, date_format, default_currency = _field_settings(cleaned, mapping)
     accepted, quarantine, notes = _normalize(cleaned, fields, date_format, default_currency)
+    if join_report and join_report.get("applied"):
+        joined_names = ", ".join(join_report.get("tables_joined") or [])
+        skipped_names = [s.get("right_table") for s in (join_report.get("skipped_steps") or []) if s.get("right_table")]
+        skip_suffix = f" (tabel label dilewati: {', '.join(skipped_names)})" if skipped_names else ""
+        notes.append(
+            f"Multi-tabel monitoring digabungkan otomatis ({joined_names}){skip_suffix}: "
+            f"{join_report['result_rows']:,} baris × {join_report['result_columns']} kolom."
+        )
+        for warn in join_report.get("warnings") or []:
+            notes.append(f"Peringatan join: {warn}")
     if cleansing_report["applied"]:
         notes.append(
             f"Cleansing monitoring diterapkan identik dengan training: {cleansing_report['duplicates_removed']:,} duplikat dihapus, "
@@ -735,12 +804,13 @@ def map_for_monitoring(raw: pd.DataFrame, mapping: dict, cleansing_config: dict 
         notes.append(f"Kolom {', '.join(ignored)} diabaikan: data yang dipantau tidak memakai kunci jawaban.")
     return MonitoringData(frame=accepted, cleaned_raw=cleaned, report={
         "total_rows": int(len(cleaned)),
-        "raw_total_rows": int(len(raw)),
+        "raw_total_rows": int(len(raw_df)),
         "accepted": int(len(accepted)),
         "quarantined": int(len(quarantine)),
         "quarantine_reasons": _reasons(quarantine),
         "currencies": {str(k): int(v) for k, v in accepted.currency.value_counts().items()},
         "accounts": int(accepted.account_number.nunique()) if len(accepted) else 0,
+        "join": join_report,
         "cleansing": cleansing_report if cleansing_report["applied"] else None,
         "notes": notes,
     })

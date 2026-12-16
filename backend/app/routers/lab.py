@@ -14,7 +14,7 @@ Training and monitoring run synchronously inside the request (about 25 s for
 
 import uuid
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,9 @@ from app.schemas.lab import (
     LabFeatureGroup,
     LabFieldSpec,
     LabHistoryEntry,
+    LabJoinPlanIn,
+    LabJoinPlanOut,
+    LabLlmSuggestOut,
     LabMappingIn,
     LabModelAlertsIn,
     LabModelAlertsState,
@@ -96,6 +99,8 @@ def _dataset_out(db: Session, dataset: LabDataset) -> LabDatasetOut:
         validation=dataset.validation, status=dataset.status,
         context_type=dataset.context_type or "FRAUD",
         cleansing_config=dataset.cleansing_config,
+        source_files_meta=dataset.source_files_meta,
+        join_plan=dataset.join_plan,
         has_eda=dataset.eda_report is not None,
         feature_recommendations=feature_recommendations,
         uploaded_by_email=email,
@@ -160,23 +165,90 @@ def list_datasets(db: Session = Depends(get_db)) -> list[LabDatasetOut]:
     return [_dataset_out(db, d) for d in datasets]
 
 
+def _read_uploads(
+    file: UploadFile | None,
+    files: list[UploadFile] | None,
+    *,
+    default_name: str,
+) -> list[tuple[str, bytes]]:
+    incoming: list[UploadFile] = []
+    if files:
+        incoming.extend(files)
+    if file is not None:
+        incoming.append(file)
+    if not incoming:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Unggah minimal satu file CSV atau Parquet.",
+        )
+    if len(incoming) > 10:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Maksimal 10 file mentah dalam satu unggahan multi-tabel.",
+        )
+    uploads: list[tuple[str, bytes]] = []
+    for idx, item in enumerate(incoming):
+        raw_bytes = item.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                f"File '{item.filename or default_name}' melebihi batas {MAX_UPLOAD_BYTES // (1024 * 1024)} MB",
+            )
+        fname = item.filename or (default_name if idx == 0 else f"table_{idx + 1}.csv")
+        uploads.append((fname, raw_bytes))
+    return uploads
+
+
 @router.post("/datasets", response_model=LabDatasetOut, status_code=status.HTTP_201_CREATED)
 def upload_dataset(
-    file: UploadFile,
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
     name: str | None = Form(None),
     user: User = Depends(require_role(*WRITER_ROLES)),
     db: Session = Depends(get_db),
 ) -> LabDatasetOut:
-    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(raw_bytes) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                            f"File melebihi batas {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+    uploads = _read_uploads(file, files, default_name="dataset.csv")
     try:
-        dataset = lab_service.create_dataset(db, actor=user, file_name=file.filename or "dataset.csv",
-                                             raw_bytes=raw_bytes, name=name)
+        dataset = lab_service.create_dataset(db, actor=user, uploads=uploads, name=name)
     except LabDataError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     return _dataset_out(db, dataset)
+
+
+@router.post("/datasets/{dataset_id}/join-plan", response_model=LabJoinPlanOut)
+def update_join_plan(
+    dataset_id: uuid.UUID,
+    payload: LabJoinPlanIn,
+    user: User = Depends(require_role(*WRITER_ROLES)),
+    db: Session = Depends(get_db),
+) -> LabJoinPlanOut:
+    dataset = _get_dataset(db, dataset_id)
+    try:
+        updated, join_report = lab_service.apply_join_plan(
+            db, dataset, payload.model_dump(), actor=user,
+        )
+    except lab_service.LabConflict as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except LabDataError as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    return LabJoinPlanOut(dataset=_dataset_out(db, updated), join_report=join_report)
+
+
+@router.post("/datasets/{dataset_id}/suggest-llm", response_model=LabLlmSuggestOut)
+def suggest_dataset_with_llm(
+    dataset_id: uuid.UUID,
+    user: User = Depends(require_role(*WRITER_ROLES)),
+    db: Session = Depends(get_db),
+) -> LabLlmSuggestOut:
+    dataset = _get_dataset(db, dataset_id)
+    try:
+        result = lab_service.suggest_with_llm(db, dataset, actor=user)
+    except LabDataError as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    return LabLlmSuggestOut(**result)
 
 
 @router.get("/datasets/{dataset_id}", response_model=LabDatasetOut, dependencies=[Depends(require_role(*ALL_ROLES))])
@@ -433,18 +505,15 @@ def switch_model_alerts(payload: LabModelAlertsIn, user: User = Depends(require_
 @router.post("/datasets/{dataset_id}/monitor", response_model=LabMonitorOut)
 def monitor(
     dataset_id: uuid.UUID,
-    file: UploadFile,
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
     user: User = Depends(require_role(UserRole.ROLE_DATA_OPS)),
     db: Session = Depends(get_db),
 ) -> LabMonitorOut:
     dataset = _get_dataset(db, dataset_id)
-    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(raw_bytes) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                            f"File melebihi batas {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+    uploads = _read_uploads(file, files, default_name="monitor.csv")
     try:
-        result = lab_service.monitor_upload(db, dataset, actor=user, file_name=file.filename or "monitor.csv",
-                                            raw_bytes=raw_bytes)
+        result = lab_service.monitor_upload(db, dataset, actor=user, uploads=uploads)
     except lab_service.LabConflict as exc:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc

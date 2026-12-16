@@ -1365,6 +1365,205 @@
   margin: var(--space-1) 0 var(--space-3);
 }
 
+/* Fase 5: Multi-table upload, auto-join editor & LLM assist */
+.lab-upload-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.lab-clear-files {
+  padding: 6px 10px;
+  font-size: var(--text-xs);
+}
+.lab-file-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lab-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: var(--text-xs);
+  color: var(--ink);
+}
+.lab-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  padding: 2px;
+  color: var(--muted);
+  cursor: pointer;
+  min-height: 0;
+}
+.lab-chip-remove:hover {
+  color: var(--red);
+  background: transparent;
+}
+.lab-source-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.lab-source-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lab-source-card.is-base {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.lab-source-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.lab-source-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.lab-join-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: var(--space-3);
+}
+.lab-join-warnings .lab-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+.lab-join-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.lab-join-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.lab-join-base-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+}
+.lab-join-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.lab-join-table select {
+  min-width: 110px;
+  padding: 5px 8px;
+  font-size: var(--text-xs);
+}
+.lab-join-label-check {
+  white-space: nowrap;
+  gap: 6px;
+}
+.lab-join-meta-cell {
+  min-width: 170px;
+}
+.lab-join-meta-cell .badge {
+  margin-left: 6px;
+}
+.lab-step-remove {
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+.lab-unjoined-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lab-step2-head-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.lab-llm-banner {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--surface-subtle);
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lab-llm-banner.is-ai {
+  border-color: var(--green);
+  background: var(--green-soft, var(--primary-soft));
+}
+.lab-llm-banner.is-heuristic {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+.lab-llm-banner-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lab-llm-banner p {
+  margin: 0;
+  line-height: 1.5;
+}
+.lab-field-reason {
+  display: block;
+  color: var(--primary);
+  margin-top: 2px;
+}
+.lab-monitor-guide {
+  border: 1px solid var(--primary-border);
+  background: var(--primary-soft);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lab-monitor-guide p {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.lab-monitor-chips {
+  flex-basis: 100%;
+}
+
 @media (max-width: 900px) {
   .lab-versions,
   .lab-version-facts,

@@ -401,13 +401,13 @@ export function MonitorPanel({
 }) {
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState("");
   const monitor = useMutation({
-    mutationFn: () => monitorLabDataset(dataset.id, file as File),
+    mutationFn: () => monitorLabDataset(dataset.id, files),
     onSuccess: (result) => {
       onResult(result);
-      setFile(null);
+      setFiles([]);
       if (input.current) input.current.value = "";
       for (const key of ["alerts", "overview", "transactions", "batches", "quarantine", "model-scores", "model-counts", "audit"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
@@ -417,16 +417,41 @@ export function MonitorPanel({
   const active = models.items.find((v) => v.state === "ACTIVE");
   const result = monitor.data;
   const mapped = dataset.status === "MAPPED";
+  const isMultiTable = !!(dataset.join_plan && dataset.join_plan.steps.length > 0);
+  const requiredFeatureTables = isMultiTable
+    ? [
+        dataset.join_plan!.base_table,
+        ...dataset.join_plan!.steps.filter((s) => !s.is_label_table).map((s) => s.right_table),
+      ]
+    : [];
+  const skippedLabelTables = isMultiTable
+    ? dataset.join_plan!.steps.filter((s) => s.is_label_table).map((s) => s.right_table)
+    : [];
 
-  function choose(candidate: File | undefined) {
+  function chooseFiles(incoming: FileList | null | undefined) {
     setFileError("");
     monitor.reset();
-    if (!candidate) return;
-    if (!/\.(csv|parquet)$/i.test(candidate.name) || candidate.size > maxBytes) {
-      setFileError(candidate.size > maxBytes ? "File melebihi batas upload." : "Pilih file .csv atau .parquet.");
-      return;
+    if (!incoming || incoming.length === 0) return;
+    const picked = Array.from(incoming);
+    for (const candidate of picked) {
+      if (!/\.(csv|parquet)$/i.test(candidate.name)) {
+        setFileError(`File '${candidate.name}' tidak didukung. Pilih file .csv atau .parquet.`);
+        return;
+      }
+      if (candidate.size > maxBytes) {
+        setFileError(`File '${candidate.name}' melebihi batas upload.`);
+        return;
+      }
     }
-    setFile(candidate);
+    setFiles((prev) => {
+      const base = isMultiTable ? [...prev] : [];
+      for (const f of picked) {
+        const idx = base.findIndex((x) => x.name === f.name);
+        if (idx >= 0) base[idx] = f;
+        else base.push(f);
+      }
+      return base.slice(0, 10);
+    });
   }
 
   return (
@@ -436,11 +461,38 @@ export function MonitorPanel({
           <span className="section-kicker">LANGKAH 7</span>
           <h2 id="lab-step-7-title">Periksa transaksi baru</h2>
           <p>
-            Unggah transaksi dengan susunan kolom yang sama seperti <strong>{dataset.name}</strong>. Sistem memeriksa datanya, lalu menjalankan aturan dan model yang tersedia.
+            {isMultiTable ? (
+              <>
+                Unggah file mentah fitur sesuai struktur <strong>{dataset.name}</strong> (tanpa file/kolom label). Sistem otomatis menjahit tabel, menerapkan cleansing, dan menjalankan aturan serta model aktif.
+              </>
+            ) : (
+              <>
+                Unggah transaksi dengan susunan kolom yang sama seperti <strong>{dataset.name}</strong>. Sistem memeriksa datanya, lalu menjalankan aturan dan model yang tersedia.
+              </>
+            )}
           </p>
         </div>
-        <span className="badge badge-blue">CSV / Parquet</span>
+        <span className="badge badge-blue">{isMultiTable ? "Multi-file CSV / Parquet" : "CSV / Parquet"}</span>
       </div>
+      {isMultiTable && (
+        <div className="lab-monitor-guide">
+          <strong>Panduan file Monitoring (Multi-Tabel):</strong>
+          <p className="small">
+            Tabel fitur yang dibutuhkan:{" "}
+            {requiredFeatureTables.map((t) => (
+              <code key={t} className="lab-eda-chip">{t}</code>
+            ))}
+          </p>
+          {skippedLabelTables.length > 0 && (
+            <p className="small muted">
+              Tabel label tidak perlu diunggah (dilewati otomatis saat inference):{" "}
+              {skippedLabelTables.map((t) => (
+                <code key={t}>{t}</code>
+              ))}
+            </p>
+          )}
+        </div>
+      )}
       <ul className="lab-monitor-status">
         <li>
           <span>Model yang sedang dipakai</span>
@@ -464,24 +516,57 @@ export function MonitorPanel({
           className="lab-monitor-form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (file && !monitor.isPending) monitor.mutate();
+            if (files.length > 0 && !monitor.isPending) monitor.mutate();
           }}
         >
           <label htmlFor="lab-monitor-file" className="file-select">
-            <Icon name={file ? "file" : "upload"} size={16} /> {file ? file.name : "Pilih file transaksi baru"}
+            <Icon name={files.length > 0 ? "file" : "upload"} size={16} />{" "}
+            {files.length === 0
+              ? isMultiTable
+                ? "Pilih file fitur (bisa >1 tabel)"
+                : "Pilih file transaksi baru"
+              : files.length === 1
+                ? files[0].name
+                : `${files.length} file dipilih`}
           </label>
           <input
             id="lab-monitor-file"
             ref={input}
             className="sr-only"
             type="file"
+            multiple
             accept=".csv,text/csv,.parquet"
-            onChange={(event) => choose(event.target.files?.[0])}
+            onChange={(event) => chooseFiles(event.target.files)}
           />
-          <button type="submit" disabled={!file || monitor.isPending || !mapped}>
+          <button type="submit" disabled={files.length === 0 || monitor.isPending || !mapped}>
             <Icon name="activity" size={16} />
-            {monitor.isPending ? "Memeriksa transaksi..." : "Unggah & periksa transaksi"}
+            {monitor.isPending
+              ? "Memeriksa transaksi..."
+              : files.length > 1
+                ? `Auto-Join & periksa (${files.length} file)`
+                : "Unggah & periksa transaksi"}
           </button>
+          {files.length > 0 && (
+            <ul className="lab-file-chips lab-monitor-chips" aria-label="File monitoring terpilih">
+              {files.map((f) => (
+                <li key={f.name} className="lab-file-chip">
+                  <Icon name="file" size={13} />
+                  <span className="mono">{f.name}</span>
+                  <button
+                    type="button"
+                    className="lab-chip-remove"
+                    aria-label={`Hapus ${f.name}`}
+                    onClick={() => {
+                      setFiles((prev) => prev.filter((x) => x.name !== f.name));
+                      if (input.current) input.current.value = "";
+                    }}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {fileError && <p className="error small" role="alert">{fileError}</p>}
           {monitor.error && <p className="error small" role="alert">{errorMessage(monitor.error)}</p>}
           {monitor.isPending && (

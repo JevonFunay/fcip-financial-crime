@@ -46,6 +46,8 @@ class LabDataset(Base):
     validation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     eda_report: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     cleansing_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    source_files_meta: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    join_plan: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     context_type: Mapped[str] = mapped_column(String, nullable=False, default="FRAUD", server_default="FRAUD")
     status: Mapped[str] = mapped_column(String, nullable=False, default=LAB_DATASET_UPLOADED)
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)

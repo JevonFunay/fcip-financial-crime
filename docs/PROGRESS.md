@@ -5,6 +5,53 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
+## 16 December — ML Lab Phase 5 (Multi-Table Auto-Join + LLM Auto-Suggest for Training & Inference)
+
+Extends the Model Lab data pipeline to accept raw multi-table uploads alongside
+100% backward-compatible single-file CSV/Parquet uploads, chaining seamlessly into
+Phases 1–4 (`Raw Multi-File Upload -> Auto-Join -> Column Mapping (Auto/LLM +
+manual override) -> Standardize -> EDA & Cleansing -> Training -> Monitoring`).
+
+- **Database & Storage (`0019_lab_multitable_join`):** Adds JSONB `source_files_meta`
+  and `join_plan` to `lab_dataset`, persists multi-table raw files under
+  `backend/storage/lab_datasets/<dataset_id>/` (ignored by Git), and refines
+  `guard_lab_dataset_contract()` so multi-table datasets may regenerate their joined
+  CSV only while editing `join_plan` before training starts (single-file datasets
+  and all post-training contracts remain strictly database-immutable).
+- **Multi-Table Auto-Joiner (`backend/app/ml/lab/multitable.py`):** Infers primary
+  transaction table, reference/dimension tables, and label tables; detects join keys
+  using normalized aliases + value overlap + cardinality; executes safe `LEFT`/`INNER`
+  joins with row-explosion protection (auto-deduping right-side duplicate keys when
+  output would exceed 1.5× or `MAX_ROWS` with explicit warnings) and clean column
+  conflict renaming (`{right_table}__{col}`). During monitoring, matches renamed
+  inference files by name/stem/schema similarity and automatically skips
+  `is_label_table=True` steps.
+- **Privacy-Safe LLM Assist (`backend/app/ml/lab/llm_assist.py`):** Reuses the
+  OpenAI-compatible client pattern (`LAB_LLM_*`, falling back to `NARRATIVE_LLM_*`),
+  sends strictly metadata + at most 5 truncated sample rows (never full CSV),
+  validates all suggested columns/tables against actual schemas, and falls back
+  deterministically to extended Indonesian/English banking heuristics when offline,
+  unconfigured, or returning invalid JSON. Both new modules are registered in
+  `_code_hashes()`.
+- **API, Frontend & Demo Samples:** Extends `POST /lab/datasets` and
+  `POST /lab/datasets/{id}/monitor` to accept `file` or `files: list[UploadFile]`;
+  adds `POST /lab/datasets/{id}/join-plan` and `POST /lab/datasets/{id}/suggest-llm`;
+  updates `DatasetStep`, adds `MultiTableJoinPanel`, adds "Bantu Petakan dengan AI
+  (LLM)" + source badge in `MappingStep`, upgrades `MonitorPanel` for multi-file
+  monitoring without label files, and adds ready-to-demo Indonesian banking CSVs in
+  `scripts/sample_raw_multitable/`.
+
+**Decisions I took myself** — AS-40 (heuristic thresholds flagged explicitly as
+non-FRD/TRD): row-explosion guard threshold `1.5×` rows (`+50` floor) auto-deduping
+right-side keys; key-inference overlap minimum `5%` & score `0.30`; monitoring table
+schema-Jaccard match threshold `0.45`; LLM payload hard-capped at `5` rows × `80`
+chars/cell; `LAB_LLM_*` falls back to `NARRATIVE_LLM_*` before offline heuristics.
+**Ringkasan capstone** — Fase 5 melengkapi ML Lab dengan pipeline unggah data mentah
+multi-tabel (Auto-Join otomatis dengan proteksi duplikasi baris + editor manual),
+bantuan pemetaan kolom berbasis AI/LLM yang aman privasi (maks. 5 sampel baris)
+dengan fallback heuristik Bahasa Indonesia/Inggris, serta monitoring multi-file tanpa
+tabel label.
+
 ## 16 December — ML Lab revision (Phases 1–4: 70/15/15 comparison, preprocessing/SMOTE, Fraud vs. AML context, interactive EDA & cleansing)
 
 Revises the Model Lab module end-to-end across the four reviewer-requested areas

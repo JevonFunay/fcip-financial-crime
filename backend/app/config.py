@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     narrative_llm_model: str = ""
     narrative_llm_timeout_seconds: int = 30
 
+    # Optional Model Lab LLM auto-suggest provider (metadata + max 5 sample rows only).
+    # When empty, falls back to narrative_llm_* if configured, otherwise deterministic heuristics.
+    lab_llm_endpoint: str = ""
+    lab_llm_api_key: str = ""
+    lab_llm_model: str = ""
+    lab_llm_timeout_seconds: int = 20
+
+    # Directory where multi-table raw uploads are persisted for deterministic re-join.
+    lab_storage_dir: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

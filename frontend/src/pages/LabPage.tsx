@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import {
+  applyLabJoinPlan,
   fetchLabDataset,
   fetchLabDatasets,
   fetchLabEda,
@@ -12,6 +13,7 @@ import {
   saveLabCleansing,
   saveLabMapping,
   saveLabModel,
+  suggestLabWithLlm,
   trainLabModels,
   uploadLabDataset,
 } from "../api/lab";
@@ -31,6 +33,8 @@ import type {
   LabEdaColumnProfile,
   LabImbalanceDiagnosis,
   LabImbalanceStrategy,
+  LabJoinStepIn,
+  LabLlmSuggestOut,
   LabMappingIn,
   LabModelResult,
   LabModelsResponse,
@@ -278,16 +282,16 @@ function DatasetStep({
 }) {
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [name, setName] = useState("");
   const [dragging, setDragging] = useState(false);
   const [fileError, setFileError] = useState("");
   const upload = useMutation({
-    mutationFn: () => uploadLabDataset(file as File, name),
+    mutationFn: () => uploadLabDataset(files, name),
     onSuccess: (dataset) => {
       queryClient.setQueryData(["lab-dataset", dataset.id], dataset);
       void queryClient.invalidateQueries({ queryKey: ["lab-datasets"] });
-      setFile(null);
+      setFiles([]);
       setName("");
       if (fileInput.current) fileInput.current.value = "";
       onSelect(dataset.id);
@@ -295,20 +299,42 @@ function DatasetStep({
   });
   const maxMb = Math.round(options.max_upload_bytes / (1024 * 1024));
 
-  function choose(candidate: File | undefined) {
+  function chooseFiles(incoming: FileList | File[] | null | undefined, { append = false } = {}) {
     setFileError("");
     upload.reset();
-    if (!candidate) return;
-    if (!/\.(csv|parquet)$/i.test(candidate.name) || candidate.size > options.max_upload_bytes) {
-      setFileError(
-        candidate.size > options.max_upload_bytes
-          ? `File melebihi batas ${maxMb} MB.`
-          : "Pilih file berformat .csv atau .parquet.",
-      );
-      return;
+    if (!incoming || incoming.length === 0) return;
+    const picked = Array.from(incoming);
+    for (const candidate of picked) {
+      if (!/\.(csv|parquet)$/i.test(candidate.name)) {
+        setFileError(`File '${candidate.name}' tidak didukung. Pilih file berformat .csv atau .parquet.`);
+        return;
+      }
+      if (candidate.size > options.max_upload_bytes) {
+        setFileError(`File '${candidate.name}' melebihi batas ${maxMb} MB.`);
+        return;
+      }
     }
-    setFile(candidate);
+    setFiles((prev) => {
+      const merged = append ? [...prev] : [];
+      for (const f of picked) {
+        const idx = merged.findIndex((existing) => existing.name === f.name);
+        if (idx >= 0) merged[idx] = f;
+        else merged.push(f);
+      }
+      if (merged.length > 10) {
+        setFileError("Maksimal 10 file mentah dalam satu unggahan multi-tabel.");
+        return merged.slice(0, 10);
+      }
+      return merged;
+    });
   }
+
+  function removeFile(targetName: string) {
+    setFiles((prev) => prev.filter((f) => f.name !== targetName));
+    if (fileInput.current) fileInput.current.value = "";
+  }
+
+  const totalSizeMb = files.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024);
 
   return (
     <section className="card lab-section" aria-labelledby="lab-step-1">
@@ -316,9 +342,11 @@ function DatasetStep({
         <div>
           <span className="section-kicker">LANGKAH 1</span>
           <h2 id="lab-step-1">Mulai dari contoh yang sudah ditinjau</h2>
-          <p>Unggah kumpulan transaksi beserta hasil review. Jawaban acuan ini membantu sistem mempelajari dan membandingkan pola.</p>
+          <p>
+            Unggah <strong>1 file CSV/Parquet</strong> atau <strong>beberapa tabel mentah sekaligus</strong> (mis. transaksi + master nasabah + label fraud). Sistem otomatis menjahit tabel sebelum pemetaan kolom dan EDA.
+          </p>
         </div>
-        <span className="badge badge-blue">CSV / Parquet · {maxMb} MB</span>
+        <span className="badge badge-blue">1 atau multi-tabel · {maxMb} MB/file</span>
       </div>
       <div className="lab-dataset-grid">
         {canWrite && (
@@ -326,7 +354,7 @@ function DatasetStep({
             className="lab-upload"
             onSubmit={(event) => {
               event.preventDefault();
-              if (file && !upload.isPending) upload.mutate();
+              if (files.length > 0 && !upload.isPending) upload.mutate();
             }}
           >
             <div
@@ -339,41 +367,87 @@ function DatasetStep({
               onDrop={(event) => {
                 event.preventDefault();
                 setDragging(false);
-                choose(event.dataTransfer.files[0]);
+                chooseFiles(event.dataTransfer.files, { append: files.length > 0 });
               }}
             >
-              <Icon name={file ? "file" : "upload"} size={24} />
+              <Icon name={files.length > 0 ? "file" : "upload"} size={24} />
               <div>
-                <strong>{file ? file.name : "Pilih kumpulan contoh transaksi"}</strong>
+                <strong>
+                  {files.length === 0
+                    ? "Pilih 1 file atau beberapa tabel mentah sekaligus"
+                    : files.length === 1
+                      ? files[0].name
+                      : `${files.length} tabel mentah dipilih (Auto-Join aktif)`}
+                </strong>
                 <p>
-                  {file
-                    ? `${(file.size / (1024 * 1024)).toLocaleString("id-ID", { maximumFractionDigits: 2 })} MB · siap diunggah`
-                    : "CSV atau Parquet: satu baris per transaksi, dengan kolom hasil review (label)."}
+                  {files.length > 0
+                    ? `${totalSizeMb.toLocaleString("id-ID", { maximumFractionDigits: 2 })} MB total · siap diunggah`
+                    : "CSV atau Parquet: bisa langsung 1 tabel gabungan, atau beberapa tabel terpisah (transaksi, akun/nasabah, label kasus)."}
                 </p>
-                <label htmlFor="lab-file" className="file-select">
-                  {file ? "Ganti file" : "Pilih dari perangkat"}
-                </label>
+                <div className="lab-upload-controls">
+                  <label htmlFor="lab-file" className="file-select">
+                    {files.length > 0 ? "Tambah / ganti file" : "Pilih file (bisa >1)"}
+                  </label>
+                  {files.length > 0 && (
+                    <button
+                      type="button"
+                      className="button-secondary lab-clear-files"
+                      onClick={() => {
+                        setFiles([]);
+                        if (fileInput.current) fileInput.current.value = "";
+                      }}
+                    >
+                      Kosongkan
+                    </button>
+                  )}
+                </div>
                 <input
                   id="lab-file"
                   ref={fileInput}
                   className="sr-only"
                   type="file"
+                  multiple
                   accept=".csv,text/csv,.parquet"
-                  onChange={(event) => choose(event.target.files?.[0])}
+                  onChange={(event) => chooseFiles(event.target.files, { append: files.length > 0 })}
                 />
               </div>
             </div>
+            {files.length > 0 && (
+              <ul className="lab-file-chips" aria-label="Daftar file siap unggah">
+                {files.map((f) => (
+                  <li key={f.name} className="lab-file-chip">
+                    <Icon name="file" size={14} />
+                    <span className="mono">{f.name}</span>
+                    <small>({(f.size / 1024).toLocaleString("id-ID", { maximumFractionDigits: 1 })} KB)</small>
+                    <button
+                      type="button"
+                      className="lab-chip-remove"
+                      aria-label={`Hapus ${f.name}`}
+                      onClick={() => removeFile(f.name)}
+                    >
+                      <Icon name="close" size={13} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <label>
               Nama kumpulan contoh
               <input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="Opsional, misalnya: Sintetis FCIP 100 ribu"
+                placeholder="Opsional, misalnya: Data Mentah Bank (3 Tabel)"
               />
             </label>
-            <button type="submit" disabled={!file || upload.isPending}>
+            <button type="submit" disabled={files.length === 0 || upload.isPending}>
               <Icon name="upload" size={16} />
-              {upload.isPending ? "Membaca contoh transaksi..." : "Unggah contoh transaksi"}
+              {upload.isPending
+                ? files.length > 1
+                  ? "Menggabungkan & membaca multi-tabel..."
+                  : "Membaca contoh transaksi..."
+                : files.length > 1
+                  ? `Unggah & Auto-Join (${files.length} tabel)`
+                  : "Unggah contoh transaksi"}
             </button>
             {fileError && <p className="error" role="alert">{fileError}</p>}
             {upload.error && <p className="error" role="alert">{errorMessage(upload.error)}</p>}
@@ -396,7 +470,10 @@ function DatasetStep({
                     <span>
                       <strong>{dataset.name}</strong>
                       <small>
-                        {dataset.file_format.toUpperCase()} · {num(dataset.row_count)} transaksi · {dataset.runs.length} percobaan ·{" "}
+                        {dataset.source_files_meta && dataset.source_files_meta.length > 1
+                          ? `${dataset.source_files_meta.length} TABEL · `
+                          : `${dataset.file_format.toUpperCase()} · `}
+                        {num(dataset.row_count)} baris · {dataset.runs.length} percobaan ·{" "}
                         {formatDateTime(dataset.created_at)}
                       </small>
                     </span>
@@ -414,6 +491,422 @@ function DatasetStep({
   );
 }
 
+// --- step 1b: multi-table auto-join inspector & editor -------------------------------------------
+
+const ROLE_LABELS: Record<string, string> = {
+  transaction: "Tabel Utama (Transaksi)",
+  reference: "Tabel Referensi / Master",
+  label: "Tabel Label Kasus",
+};
+
+function MultiTableJoinPanel({
+  dataset,
+  canWrite,
+  onLlmSuggestion,
+}: {
+  dataset: LabDataset;
+  canWrite: boolean;
+  onLlmSuggestion: (suggestion: LabLlmSuggestOut) => void;
+}) {
+  const queryClient = useQueryClient();
+  const sources = dataset.source_files_meta ?? [];
+  const plan = dataset.join_plan;
+  const locked = dataset.evaluation?.state !== "UNCONFIGURED" || dataset.runs.length > 0;
+  const editable = canWrite && !locked;
+
+  const [baseTable, setBaseTable] = useState(() => plan?.base_table ?? sources[0]?.table_name ?? "");
+  const [steps, setSteps] = useState<LabJoinStepIn[]>(() =>
+    (plan?.steps ?? []).map((s) => ({
+      left_table: s.left_table,
+      right_table: s.right_table,
+      left_key: s.left_key,
+      right_key: s.right_key,
+      join_type: s.join_type,
+      is_label_table: s.is_label_table,
+      reason: s.reason ?? null,
+    })),
+  );
+  const [planSource, setPlanSource] = useState<"manual" | "heuristic" | "llm">("manual");
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBaseTable(plan?.base_table ?? sources[0]?.table_name ?? "");
+    setSteps(
+      (plan?.steps ?? []).map((s) => ({
+        left_table: s.left_table,
+        right_table: s.right_table,
+        left_key: s.left_key,
+        right_key: s.right_key,
+        join_type: s.join_type,
+        is_label_table: s.is_label_table,
+        reason: s.reason ?? null,
+      })),
+    );
+    setPlanSource("manual");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataset.id, plan?.revision]);
+
+  const colsByTable = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    for (const s of sources) out[s.table_name] = s.columns;
+    return out;
+  }, [sources]);
+
+  const applyJoin = useMutation({
+    mutationFn: () => applyLabJoinPlan(dataset.id, { base_table: baseTable, steps, source: planSource }),
+    onSuccess: (resp) => {
+      setStatusMsg(
+        `Penggabungan berhasil diperbarui (${resp.join_report.tables_joined.join(" + ")}): ` +
+        `${num(resp.join_report.result_rows)} baris × ${resp.join_report.result_columns} kolom.`,
+      );
+      queryClient.setQueryData(["lab-dataset", resp.dataset.id], resp.dataset);
+      void queryClient.invalidateQueries({ queryKey: ["lab-datasets"] });
+      void queryClient.invalidateQueries({ queryKey: ["lab-eda", resp.dataset.id] });
+    },
+  });
+
+  const askLlm = useMutation({
+    mutationFn: () => suggestLabWithLlm(dataset.id),
+    onSuccess: (resp) => {
+      onLlmSuggestion(resp);
+      if (resp.join_plan) {
+        setBaseTable(resp.join_plan.base_table);
+        setSteps(
+          resp.join_plan.steps.map((s) => ({
+            left_table: s.left_table,
+            right_table: s.right_table,
+            left_key: s.left_key,
+            right_key: s.right_key,
+            join_type: s.join_type,
+            is_label_table: s.is_label_table,
+            reason: s.reason ?? null,
+          })),
+        );
+        setPlanSource(resp.source === "llm" ? "llm" : "heuristic");
+        setStatusMsg(
+          `Rencana join & saran pemetaan dari ${resp.source === "llm" ? `AI (${resp.model_id})` : "Heuristik Deterministik"} dimuat ke form. Klik "Terapkan rencana join" jika ingin menjahit ulang.`,
+        );
+      }
+    },
+  });
+
+  if (sources.length < 2) return null;
+
+  const usedRightTables = new Set([baseTable, ...steps.map((s) => s.right_table)]);
+  const unjoinedCandidates = sources.filter((s) => !usedRightTables.has(s.table_name));
+
+  function availableLeftTablesFor(stepIdx: number): string[] {
+    const seen = [baseTable];
+    for (let i = 0; i < stepIdx; i++) {
+      if (steps[i]?.right_table && !seen.includes(steps[i].right_table)) {
+        seen.push(steps[i].right_table);
+      }
+    }
+    return seen;
+  }
+
+  function addStepForTable(tableName: string) {
+    const meta = sources.find((s) => s.table_name === tableName);
+    const leftCols = colsByTable[baseTable] ?? [];
+    const rightCols = meta?.columns ?? [];
+    setSteps((prev) => [
+      ...prev,
+      {
+        left_table: baseTable,
+        right_table: tableName,
+        left_key: leftCols[0] ?? "",
+        right_key: rightCols[0] ?? "",
+        join_type: "left",
+        is_label_table: meta?.role_guess === "label",
+      },
+    ]);
+    setPlanSource("manual");
+  }
+
+  return (
+    <section className="card lab-section" id="lab-step-join" aria-labelledby="lab-join-title">
+      <div className="section-head">
+        <div>
+          <span className="section-kicker">LANGKAH 1B · MULTI-TABLE AUTO-JOIN</span>
+          <h2 id="lab-join-title">Rencana Penggabungan Tabel ({sources.length} file mentah)</h2>
+          <p>
+            Tabel mentah dijahit otomatis menjadi 1 tabel terstruktur (<strong>{num(dataset.row_count)} baris × {dataset.columns.length} kolom</strong>) sebelum pemetaan kolom &amp; EDA. Tabel berstatus <em>Label</em> akan dilewati otomatis saat Monitoring.
+          </p>
+        </div>
+        <span className="badge badge-blue">
+          {plan?.source === "llm" ? "Saran AI (LLM)" : plan?.source === "manual" ? "Manual" : "Auto-Join Heuristik"}
+        </span>
+      </div>
+
+      {locked && (
+        <p className="notice lab-note">
+          Rencana penggabungan tabel sudah dikunci setelah pelatihan dimulai agar konsisten dengan model dan monitoring.
+        </p>
+      )}
+
+      <div className="lab-source-tables">
+        {sources.map((src) => {
+          const isBase = src.table_name === baseTable;
+          const isLabel = steps.some((s) => s.right_table === src.table_name && s.is_label_table);
+          return (
+            <div key={src.table_name} className={`lab-source-card ${isBase ? "is-base" : ""}`}>
+              <div className="lab-source-head">
+                <strong className="mono">{src.table_name}</strong>
+                <span className={`badge ${isBase ? "badge-blue" : isLabel ? "badge-amber" : ""}`}>
+                  {isBase ? "Tabel Utama" : isLabel ? "Tabel Label" : ROLE_LABELS[src.role_guess] ?? "Referensi"}
+                </span>
+              </div>
+              <small className="muted">
+                {src.file_name} · {num(src.row_count)} baris · {src.columns.length} kolom
+              </small>
+              <div className="lab-source-cols">
+                {src.columns.slice(0, 6).map((c) => (
+                  <span key={c} className="lab-eda-chip mono">{c}</span>
+                ))}
+                {src.columns.length > 6 && <span className="small muted">+{src.columns.length - 6} lagi</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {plan?.warnings && plan.warnings.length > 0 && (
+        <div className="lab-join-warnings" role="status">
+          {plan.warnings.map((w) => (
+            <p key={w} className="notice lab-note">
+              <Icon name="alert" size={15} /> {w}
+            </p>
+          ))}
+        </div>
+      )}
+
+      <div className="lab-join-editor">
+        <div className="lab-join-toolbar">
+          <label className="lab-join-base-pick">
+            <span>Tabel utama (base table)</span>
+            <select
+              value={baseTable}
+              disabled={!editable || applyJoin.isPending}
+              onChange={(event) => {
+                const nextBase = event.target.value;
+                setBaseTable(nextBase);
+                setSteps((prev) => prev.filter((s) => s.right_table !== nextBase));
+                setPlanSource("manual");
+              }}
+            >
+              {sources.map((s) => (
+                <option key={s.table_name} value={s.table_name}>
+                  {s.table_name} ({num(s.row_count)} baris)
+                </option>
+              ))}
+            </select>
+          </label>
+          {editable && (
+            <div className="lab-join-actions">
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={askLlm.isPending || applyJoin.isPending}
+                onClick={() => askLlm.mutate()}
+              >
+                <Icon name="layers" size={15} />
+                {askLlm.isPending ? "Meminta saran AI..." : "Bantu Jahit & Petakan dengan AI (LLM)"}
+              </button>
+              <button
+                type="button"
+                disabled={applyJoin.isPending}
+                onClick={() => applyJoin.mutate()}
+              >
+                <Icon name="check" size={15} />
+                {applyJoin.isPending ? "Menggabungkan ulang..." : "Terapkan rencana join"}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="table-scroll">
+          <table className="table lab-join-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Tabel Kiri</th>
+                <th>Key Kiri</th>
+                <th>Tipe</th>
+                <th>Tabel Kanan</th>
+                <th>Key Kanan</th>
+                <th>Tabel Label</th>
+                <th>Hasil / Validasi</th>
+                {editable && <th>Aksi</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {steps.length === 0 ? (
+                <tr>
+                  <td colSpan={editable ? 9 : 8} className="muted">
+                    Belum ada langkah penggabungan. Tambahkan tabel pendukung di bawah.
+                  </td>
+                </tr>
+              ) : (
+                steps.map((st, idx) => {
+                  const leftChoices = availableLeftTablesFor(idx);
+                  const leftCols = colsByTable[st.left_table] ?? [];
+                  const rightCols = colsByTable[st.right_table] ?? [];
+                  const executed = plan?.steps?.[idx];
+                  return (
+                    <tr key={`${st.right_table}-${idx}`}>
+                      <td className="mono">{idx + 1}</td>
+                      <td>
+                        <select
+                          aria-label={`Tabel kiri langkah ${idx + 1}`}
+                          value={st.left_table}
+                          disabled={!editable}
+                          onChange={(e) => {
+                            const lt = e.target.value;
+                            const nextCols = colsByTable[lt] ?? [];
+                            setSteps((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, left_table: lt, left_key: nextCols[0] ?? item.left_key } : item,
+                              ),
+                            );
+                            setPlanSource("manual");
+                          }}
+                        >
+                          {leftChoices.map((t) => (
+                            <option key={t} value={t}>{t}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Key kiri langkah ${idx + 1}`}
+                          value={st.left_key}
+                          disabled={!editable}
+                          onChange={(e) => {
+                            const lk = e.target.value;
+                            setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, left_key: lk } : item)));
+                            setPlanSource("manual");
+                          }}
+                        >
+                          {leftCols.map((c) => (
+                            <option key={c} value={c}>{c}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Tipe join langkah ${idx + 1}`}
+                          value={st.join_type}
+                          disabled={!editable}
+                          onChange={(e) => {
+                            const jt = e.target.value as "left" | "inner";
+                            setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, join_type: jt } : item)));
+                            setPlanSource("manual");
+                          }}
+                        >
+                          <option value="left">LEFT</option>
+                          <option value="inner">INNER</option>
+                        </select>
+                      </td>
+                      <td className="mono"><strong>{st.right_table}</strong></td>
+                      <td>
+                        <select
+                          aria-label={`Key kanan langkah ${idx + 1}`}
+                          value={st.right_key}
+                          disabled={!editable}
+                          onChange={(e) => {
+                            const rk = e.target.value;
+                            setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, right_key: rk } : item)));
+                            setPlanSource("manual");
+                          }}
+                        >
+                          {rightCols.map((c) => (
+                            <option key={c} value={c}>{c}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <label className="inline lab-join-label-check">
+                          <input
+                            type="checkbox"
+                            checked={st.is_label_table}
+                            disabled={!editable}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSteps((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, is_label_table: checked } : item)),
+                              );
+                              setPlanSource("manual");
+                            }}
+                          />
+                          <span className="small">Skip saat monitoring</span>
+                        </label>
+                      </td>
+                      <td className="lab-join-meta-cell">
+                        {executed && executed.right_table === st.right_table ? (
+                          <div className="small">
+                            <span className="mono">
+                              {num(executed.rows_before)} → <strong>{num(executed.rows_after)}</strong> baris
+                            </span>
+                            {executed.match_rate != null && (
+                              <span className="muted"> · match {pct(executed.match_rate, 0)}</span>
+                            )}
+                            {executed.estimated_cardinality && (
+                              <span className={`badge ${executed.explosion_prevented ? "badge-amber" : ""}`}>
+                                {executed.estimated_cardinality.replace("_", "-")}
+                              </span>
+                            )}
+                            {executed.warning && <div className="small warn">{executed.warning}</div>}
+                          </div>
+                        ) : (
+                          <span className="small muted">Belum diterapkan</span>
+                        )}
+                      </td>
+                      {editable && (
+                        <td>
+                          <button
+                            type="button"
+                            className="button-secondary lab-step-remove"
+                            onClick={() => {
+                              setSteps((prev) => prev.filter((_, i) => i !== idx));
+                              setPlanSource("manual");
+                            }}
+                          >
+                            Hapus
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {editable && unjoinedCandidates.length > 0 && (
+          <div className="lab-unjoined-bar">
+            <span className="small muted">Tabel belum digabungkan:</span>
+            {unjoinedCandidates.map((u) => (
+              <button
+                key={u.table_name}
+                type="button"
+                className="button-secondary"
+                onClick={() => addStepForTable(u.table_name)}
+              >
+                + Gabungkan {u.table_name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {statusMsg && <p className="lab-saved small" role="status">{statusMsg}</p>}
+        {applyJoin.error && <p className="error" role="alert">{errorMessage(applyJoin.error)}</p>}
+        {askLlm.error && <p className="error" role="alert">{errorMessage(askLlm.error)}</p>}
+      </div>
+    </section>
+  );
+}
+
 // --- step 2: mapping -----------------------------------------------------------------------------
 
 function initialMapping(dataset: LabDataset): LabMappingIn {
@@ -426,24 +919,66 @@ function initialMapping(dataset: LabDataset): LabMappingIn {
     negative_values: s.negative_values,
     category_column: s.category_column,
     date_format: s.date_format,
-    default_currency: null,
+    default_currency: s.default_currency ?? null,
   };
 }
 
-function MappingStep({ options, dataset, canWrite }: { options: LabOptions; dataset: LabDataset; canWrite: boolean }) {
+function MappingStep({
+  options,
+  dataset,
+  canWrite,
+  externalLlmSuggestion,
+}: {
+  options: LabOptions;
+  dataset: LabDataset;
+  canWrite: boolean;
+  externalLlmSuggestion?: LabLlmSuggestOut | null;
+}) {
   const queryClient = useQueryClient();
   const mappingLocked = dataset.evaluation?.state !== "UNCONFIGURED";
   const editable = canWrite && !mappingLocked;
   const [form, setForm] = useState<LabMappingIn>(() => initialMapping(dataset));
   const [positiveText, setPositiveText] = useState(() => dataset.mapping?.positive_values.join(", ") ?? "");
   const [negativeText, setNegativeText] = useState(() => dataset.mapping?.negative_values?.join(", ") ?? "");
+  const [llmResult, setLlmResult] = useState<LabLlmSuggestOut | null>(null);
+
   useEffect(() => {
     setForm(initialMapping(dataset));
     setPositiveText(dataset.mapping?.positive_values.join(", ") ?? "");
     setNegativeText(dataset.mapping?.negative_values?.join(", ") ?? "");
+    setLlmResult(null);
     // Refresh the form when its source or immutable contract changes, not on every refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataset.id, dataset.evaluation?.protocol_id]);
+  }, [dataset.id, dataset.file_sha256, dataset.evaluation?.protocol_id]);
+
+  function applySuggestionResult(resp: LabLlmSuggestOut) {
+    setLlmResult(resp);
+    const m = resp.mapping;
+    setForm({
+      fields: { ...m.fields },
+      label_column: m.label_column ?? "",
+      positive_values: m.positive_values ?? [],
+      negative_values: m.negative_values ?? [],
+      category_column: m.category_column ?? null,
+      date_format: m.date_format ?? "iso",
+      default_currency: m.default_currency ?? null,
+    });
+    setPositiveText((m.positive_values ?? []).join(", "));
+    setNegativeText((m.negative_values ?? []).join(", "));
+  }
+
+  useEffect(() => {
+    if (externalLlmSuggestion && externalLlmSuggestion.dataset_id === dataset.id) {
+      applySuggestionResult(externalLlmSuggestion);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalLlmSuggestion]);
+
+  const llmSuggest = useMutation({
+    mutationFn: () => suggestLabWithLlm(dataset.id),
+    onSuccess: (resp) => applySuggestionResult(resp),
+  });
+
   const save = useMutation({
     mutationFn: (mapping: LabMappingIn) => saveLabMapping(dataset.id, mapping),
     onSuccess: (updated) => {
@@ -452,7 +987,8 @@ function MappingStep({ options, dataset, canWrite }: { options: LabOptions; data
       void queryClient.invalidateQueries({ queryKey: ["lab-eda", updated.id] });
     },
   });
-  const labelValues = form.label_column ? dataset.suggestion.low_cardinality[form.label_column] : undefined;
+  const lowCardinality = llmResult?.mapping.low_cardinality ?? dataset.suggestion.low_cardinality;
+  const labelValues = form.label_column ? lowCardinality[form.label_column] : undefined;
   const reserved = new Set([form.label_column, form.category_column ?? ""].filter(Boolean));
   const validation = dataset.validation;
   const legacyLabels = mappingLocked && form.negative_values == null;
@@ -491,8 +1027,13 @@ function MappingStep({ options, dataset, canWrite }: { options: LabOptions; data
   }
 
   function fieldInput(field: LabOptions["fields"][number]) {
+    const aiReason = llmResult?.field_reasons?.[field.key];
     return <label key={field.key} className="lab-mapping-row">
-      <span>{field.label}{field.required && <em className="lab-required"> wajib</em>}{(field.help || FIELD_NOTES[field.key]) && <small>{field.help || FIELD_NOTES[field.key]}</small>}</span>
+      <span>
+        {field.label}{field.required && <em className="lab-required"> wajib</em>}
+        {(field.help || FIELD_NOTES[field.key]) && <small>{field.help || FIELD_NOTES[field.key]}</small>}
+        {aiReason && <small className="lab-field-reason">{aiReason}</small>}
+      </span>
       <select value={form.fields[field.key] ?? NONE} onChange={(event) => setField(field.key, event.target.value)} disabled={!editable}>
         <option value={NONE}>— tidak ada —</option>
         {dataset.columns.filter((c) => !reserved.has(c)).map((c) => <option key={c} value={c}>{c}</option>)}
@@ -508,8 +1049,38 @@ function MappingStep({ options, dataset, canWrite }: { options: LabOptions; data
           <h2 id="lab-step-2">Bantu sistem mengenali isi kolom</h2>
           <p>Untuk <strong>{dataset.name}</strong>, pilih kolom yang berisi rekening, waktu, dan nominal. Lalu tentukan kolom hasil review sebagai jawaban acuan.</p>
         </div>
-        <span className="badge badge-blue">{num(dataset.row_count)} baris · {dataset.columns.length} kolom</span>
+        <div className="lab-step2-head-right">
+          <span className="badge badge-blue">{num(dataset.row_count)} baris · {dataset.columns.length} kolom</span>
+          {editable && (
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={llmSuggest.isPending}
+              onClick={() => llmSuggest.mutate()}
+            >
+              <Icon name="scan" size={15} />
+              {llmSuggest.isPending ? "Menganalisis kolom..." : "Bantu Petakan dengan AI (LLM)"}
+            </button>
+          )}
+        </div>
       </div>
+
+      {llmSuggest.error && <p className="error" role="alert">{errorMessage(llmSuggest.error)}</p>}
+      {llmResult && (
+        <div className={`lab-llm-banner ${llmResult.source === "llm" ? "is-ai" : "is-heuristic"}`} role="status">
+          <div className="lab-llm-banner-head">
+            <span className={`badge ${llmResult.source === "llm" ? "badge-green" : "badge-blue"}`}>
+              {llmResult.source === "llm" ? `Sumber: AI (LLM · ${llmResult.model_id})` : "Sumber: Heuristik Deterministik"}
+            </span>
+            {llmResult.sample_rows_sent > 0 && (
+              <span className="small muted">Privasi aman: hanya metadata + {llmResult.sample_rows_sent} baris sampel</span>
+            )}
+          </div>
+          <p className="small">{llmResult.summary}</p>
+          {llmResult.fallback_reason && <p className="small muted">{llmResult.fallback_reason}</p>}
+          <p className="small muted">Semua hasil usulan tetap dapat Anda periksa dan ubah manual sebelum menekan "Periksa kecocokan kolom".</p>
+        </div>
+      )}
 
       {mappingLocked && <p className="notice lab-note">Susunan kolom sudah dikunci saat percobaan dimulai agar hasil dapat ditelusuri. Pemeriksaan data baru memakai susunan yang tersimpan pada model.</p>}
 
@@ -1956,6 +2527,7 @@ export function LabPage() {
   });
   const labModels = useQuery({ queryKey: ["lab-models"], queryFn: fetchLabModels });
   const [monitored, setMonitored] = useState<string | null>(null);
+  const [llmSuggestion, setLlmSuggestion] = useState<LabLlmSuggestOut | null>(null);
   const ready = dataset.data?.status === "MAPPED" && !!dataset.data.validation?.ready;
   const reached = stepReached(ready, !!dataset.data, run.data ?? null, labModels.data, selectedId, monitored);
   const selectedModels = (labModels.data?.items ?? []).filter((version) => version.dataset_id === selectedId);
@@ -2012,7 +2584,21 @@ export function LabPage() {
             onSelect={(id) => setSelectedId(id)}
           />
           {dataset.error && <p className="error" role="alert">{errorMessage(dataset.error)}</p>}
-          {dataset.data && <MappingStep options={options.data} dataset={dataset.data} canWrite={canWrite} />}
+          {dataset.data && dataset.data.source_files_meta && dataset.data.source_files_meta.length > 1 && (
+            <MultiTableJoinPanel
+              dataset={dataset.data}
+              canWrite={canWrite}
+              onLlmSuggestion={(s) => setLlmSuggestion(s)}
+            />
+          )}
+          {dataset.data && (
+            <MappingStep
+              options={options.data}
+              dataset={dataset.data}
+              canWrite={canWrite}
+              externalLlmSuggestion={llmSuggestion}
+            />
+          )}
           {dataset.data && <EdaCleansingPanel dataset={dataset.data} canWrite={canWrite} />}
           {dataset.data && ready && (
             <TrainingStep
