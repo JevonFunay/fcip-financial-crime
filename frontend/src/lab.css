@@ -1563,6 +1563,103 @@
 .lab-monitor-chips {
   flex-basis: 100%;
 }
+.lab-sql-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.lab-sql-box {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: var(--space-4);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.lab-sql-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.lab-sql-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lab-sql-tabs button {
+  padding: 6px 12px;
+  font-size: var(--text-xs);
+}
+.lab-sql-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lab-sql-editor {
+  width: 100%;
+  border: 1px solid var(--primary-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #0d1b2a;
+  color: #e8f1fa;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  tab-size: 2;
+}
+.lab-sql-editor:disabled {
+  opacity: 0.78;
+}
+.lab-sql-preview {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lab-sql-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lab-visual-join-details {
+  margin-top: 0;
+}
+.lab-union-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lab-union-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.lab-monitor-sql {
+  margin-top: 6px;
+}
+.lab-monitor-sql summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: 500;
+}
+.lab-monitor-sql pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0d1b2a;
+  color: #e8f1fa;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
 
 @media (max-width: 900px) {
   .lab-versions,

@@ -417,16 +417,25 @@ export function MonitorPanel({
   const active = models.items.find((v) => v.state === "ACTIVE");
   const result = monitor.data;
   const mapped = dataset.status === "MAPPED";
-  const isMultiTable = !!(dataset.join_plan && dataset.join_plan.steps.length > 0);
+  const isMultiTable = !!(
+    dataset.join_plan &&
+    (dataset.join_plan.steps.length > 0 || (dataset.join_plan.union_tables?.length ?? 0) > 1)
+  );
+  const unionEventTables = isMultiTable
+    ? dataset.join_plan!.union_tables?.length
+      ? dataset.join_plan!.union_tables
+      : [dataset.join_plan!.base_table]
+    : [];
   const requiredFeatureTables = isMultiTable
     ? [
-        dataset.join_plan!.base_table,
+        ...unionEventTables,
         ...dataset.join_plan!.steps.filter((s) => !s.is_label_table).map((s) => s.right_table),
       ]
     : [];
   const skippedLabelTables = isMultiTable
     ? dataset.join_plan!.steps.filter((s) => s.is_label_table).map((s) => s.right_table)
     : [];
+  const inferenceSql = dataset.inference_sql ?? dataset.join_plan?.inference_sql ?? null;
 
   function chooseFiles(incoming: FileList | null | undefined) {
     setFileError("");
@@ -490,6 +499,12 @@ export function MonitorPanel({
                 <code key={t}>{t}</code>
               ))}
             </p>
+          )}
+          {inferenceSql && (
+            <details className="lab-monitor-sql">
+              <summary className="small">Lihat Query SQL Monitoring (<code>inference_sql</code>, tanpa tabel label)</summary>
+              <pre className="mono">{inferenceSql}</pre>
+            </details>
           )}
         </div>
       )}

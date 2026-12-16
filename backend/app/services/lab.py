@@ -146,6 +146,8 @@ def create_dataset(
             eda_report=profile_dataset(frame),
             source_files_meta=None,
             join_plan=None,
+            join_sql=None,
+            inference_sql=None,
             context_type="FRAUD",
             status=LAB_DATASET_UPLOADED,
             uploaded_by=actor.id,
@@ -199,6 +201,8 @@ def create_dataset(
         eda_report=profile_dataset(frame),
         source_files_meta=persisted_meta,
         join_plan=joined.plan,
+        join_sql=joined.join_sql,
+        inference_sql=joined.inference_sql,
         context_type="FRAUD",
         status=LAB_DATASET_UPLOADED,
         uploaded_by=actor.id,
@@ -254,14 +258,52 @@ def apply_join_plan(
         raise LabConflict("Rencana join sudah dikunci setelah pelatihan dimulai; unggah dataset baru untuk mengubah join.")
 
     tables = load_persisted_source_tables(dataset.id, dataset.source_files_meta)
-    next_revision = int((dataset.join_plan or {}).get("revision") or 1) + 1
-    candidate_plan = {
-        "base_table": plan_in["base_table"],
-        "steps": plan_in.get("steps") or [],
-        "source": plan_in.get("source") or "manual",
-        "revision": next_revision,
-    }
-    joined = execute_join_plan(tables, candidate_plan, for_monitoring=False)
+    current_plan = deepcopy(dataset.join_plan) or {}
+    next_revision = int(current_plan.get("revision") or 1) + 1
+    custom_sql = plan_in.get("custom_sql")
+    custom_inf_sql = plan_in.get("inference_sql")
+
+    if custom_sql is not None and str(custom_sql).strip():
+        candidate_plan = {
+            **current_plan,
+            "base_table": plan_in.get("base_table") or current_plan.get("base_table") or next(iter(tables)),
+            "union_tables": (
+                plan_in["union_tables"]
+                if plan_in.get("union_tables") is not None
+                else (current_plan.get("union_tables") or [])
+            ),
+            "steps": plan_in["steps"] if plan_in.get("steps") is not None else (current_plan.get("steps") or []),
+            "source": plan_in.get("source") or "manual_sql",
+            "revision": next_revision,
+        }
+        joined = execute_join_plan(
+            tables,
+            candidate_plan,
+            for_monitoring=False,
+            source_files_meta=dataset.source_files_meta,
+            custom_sql=str(custom_sql),
+            custom_inference_sql=str(custom_inf_sql) if custom_inf_sql else None,
+        )
+    else:
+        base_table = plan_in.get("base_table") or current_plan.get("base_table") or next(iter(tables))
+        candidate_plan = {
+            "base_table": base_table,
+            "union_tables": (
+                plan_in["union_tables"]
+                if plan_in.get("union_tables") is not None
+                else (current_plan.get("union_tables") or [base_table])
+            ),
+            "steps": plan_in["steps"] if plan_in.get("steps") is not None else (current_plan.get("steps") or []),
+            "source": plan_in.get("source") or "manual",
+            "revision": next_revision,
+        }
+        joined = execute_join_plan(
+            tables,
+            candidate_plan,
+            for_monitoring=False,
+            source_files_meta=dataset.source_files_meta,
+        )
+
     frame = joined.frame
     joined_bytes = frame_to_csv_bytes(frame)
     new_sha = _sha256(joined_bytes)
@@ -277,6 +319,8 @@ def apply_join_plan(
     dataset.preview = frame.head(8).to_dict("records")
     dataset.suggestion = suggested
     dataset.join_plan = joined.plan
+    dataset.join_sql = joined.join_sql
+    dataset.inference_sql = joined.inference_sql
     dataset.mapping = None
     dataset.validation = None
     dataset.cleansing_config = None
@@ -300,10 +344,11 @@ def apply_join_plan(
         to_state=dataset.status,
         action="LAB_DATASET_JOIN_UPDATED",
         reason=(
-            f"Join plan updated (rev {next_revision}, base '{joined.plan['base_table']}', "
-            f"{len(joined.plan['steps'])} steps): {len(frame):,} rows, {len(frame.columns)} columns"
+            f"SQL join updated (rev {next_revision}, engine '{joined.sql_engine}', "
+            f"base '{joined.plan['base_table']}'): {len(frame):,} rows, {len(frame.columns)} columns"
         ),
-        details={"join_plan": joined.plan, "file_sha256": new_sha},
+        details={"join_plan": joined.plan, "join_sql": joined.join_sql,
+                 "inference_sql": joined.inference_sql, "file_sha256": new_sha},
     )
     db.commit()
     db.refresh(dataset)
@@ -582,6 +627,8 @@ def train(db: Session, dataset: LabDataset, config: dict, *, actor: User) -> Lab
                 "source_file_sha256": dataset.file_sha256, "mapping_snapshot": deepcopy(protocol.mapping_snapshot),
                 "mapping_sha256": protocol.mapping_sha256, "cleansing_snapshot": cleansing_snapshot,
                 "join_plan_snapshot": deepcopy(dataset.join_plan),
+                "join_sql_snapshot": dataset.join_sql,
+                "inference_sql_snapshot": dataset.inference_sql,
                 "source_files_meta": deepcopy(dataset.source_files_meta),
                 "validation_snapshot": deepcopy(mapped.report),
                 "split_sha256": _split_hash(split_frame, parts, context_type), "code_sha256": code_hashes,
@@ -703,6 +750,8 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
     mapping = run.config["mapping_snapshot"]
     cleansing_snapshot = run.config.get("cleansing_snapshot")
     join_plan_snapshot = run.config.get("join_plan_snapshot") if run.config.get("join_plan_snapshot") is not None else dataset.join_plan
+    join_sql_snapshot = run.config.get("join_sql_snapshot") or dataset.join_sql
+    inference_sql_snapshot = run.config.get("inference_sql_snapshot") or dataset.inference_sql
     source_files_snapshot = run.config.get("source_files_meta") if run.config.get("source_files_meta") is not None else dataset.source_files_meta
     card = {
         "version": version_name,
@@ -740,6 +789,8 @@ def save_draft(db: Session, run: LabRun, *, model_key: str, threshold_index: int
             "mapping_snapshot": mapping, "mapping_sha256": run.config["mapping_sha256"],
             "cleansing_snapshot": deepcopy(cleansing_snapshot) if cleansing_snapshot is not None else None,
             "join_plan_snapshot": deepcopy(join_plan_snapshot) if join_plan_snapshot is not None else None,
+            "join_sql_snapshot": join_sql_snapshot,
+            "inference_sql_snapshot": inference_sql_snapshot,
             "source_files_meta": deepcopy(source_files_snapshot) if source_files_snapshot is not None else None,
             "protocol_id": str(protocol.id), "protocol_version": EVALUATION_PROTOCOL,
         },
@@ -1032,8 +1083,8 @@ def _ensure_account_proxies(db: Session, accepted) -> int:
     return len(missing)
 
 
-def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | None, dict | None, list[dict] | None]:
-    """Use the approved model's frozen mapping, cleansing & join provenance, never a mutable later change."""
+def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | None, dict | None, list[dict] | None, str | None]:
+    """Use the approved model's frozen mapping, cleansing, join plan & inference_sql provenance."""
     active = list(db.scalars(select(ModelVersion).where(ModelVersion.state == RuleState.ACTIVE,
                                                        ModelVersion.artefact_type.in_(LAB_ARTEFACTS))))
     matching = [v for v in active if v.model_card.get("training_data", {}).get("dataset_id") == str(dataset.id)
@@ -1046,11 +1097,13 @@ def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | No
         cleansing = data.get("cleansing_snapshot")
         join_plan = data.get("join_plan_snapshot") if data.get("join_plan_snapshot") is not None else dataset.join_plan
         source_meta = data.get("source_files_meta") if data.get("source_files_meta") is not None else dataset.source_files_meta
+        inf_sql = data.get("inference_sql_snapshot") or dataset.inference_sql
         return (
             deepcopy(mapping),
             deepcopy(cleansing) if cleansing is not None else None,
             deepcopy(join_plan) if join_plan is not None else None,
             deepcopy(source_meta) if source_meta is not None else None,
+            inf_sql,
         )
     if active:
         raise LabConflict("Dataset ini bukan sumber model ACTIVE; pilih dataset yang pemetaannya disetujui bersama model.")
@@ -1063,6 +1116,7 @@ def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | No
             deepcopy(dataset.cleansing_config),
             deepcopy(dataset.join_plan),
             deepcopy(dataset.source_files_meta),
+            dataset.inference_sql,
         )
     if dataset.mapping is None:
         raise LabConflict("Petakan kolom dataset ini terlebih dahulu; pemantauan memakai pemetaan yang sama.")
@@ -1071,11 +1125,12 @@ def _monitor_contract(db: Session, dataset: LabDataset) -> tuple[dict, dict | No
         deepcopy(dataset.cleansing_config),
         deepcopy(dataset.join_plan),
         deepcopy(dataset.source_files_meta),
+        dataset.inference_sql,
     )
 
 
 def _monitor_mapping(db: Session, dataset: LabDataset) -> dict:
-    mapping, _, _, _ = _monitor_contract(db, dataset)
+    mapping, _, _, _, _ = _monitor_contract(db, dataset)
     return mapping
 
 
@@ -1088,7 +1143,7 @@ def monitor_upload(
     raw_bytes: bytes | None = None,
     uploads: list[tuple[str, bytes]] | None = None,
 ) -> dict:
-    """Ingest 1 or more raw files in this dataset's layout (replaying join_plan without label table +
+    """Ingest 1 or more raw files in this dataset's layout (replaying inference_sql / join_plan without label table +
     mapping + cleansing_config), then run every ACTIVE rule and ACTIVE model."""
     from app.services.detection.registry import run_all_rule_patterns
     from app.services.ingestion import DuplicateBatchError, IngestionFileError, ingest_transactions_csv, register_batch
@@ -1101,13 +1156,17 @@ def monitor_upload(
     if not uploads:
         raise LabDataError("Unggah minimal satu file monitoring CSV atau Parquet.")
 
-    mapping, cleansing_snapshot, join_plan_snapshot, source_files_meta = _monitor_contract(db, dataset)
+    mapping, cleansing_snapshot, join_plan_snapshot, source_files_meta, inference_sql_snapshot = _monitor_contract(db, dataset)
     started = time.perf_counter()
 
     if len(uploads) == 1:
         effective_name, batch_bytes = uploads[0]
         raw_df, file_format = read_table_bytes(batch_bytes)
-        if join_plan_snapshot and join_plan_snapshot.get("steps"):
+        has_multi = bool(
+            (join_plan_snapshot and (join_plan_snapshot.get("steps") or len(join_plan_snapshot.get("union_tables") or []) > 1))
+            or inference_sql_snapshot
+        )
+        if has_multi:
             tname = Path(effective_name).stem.lower()
             mapped = map_for_monitoring(
                 {tname: raw_df},
@@ -1115,6 +1174,7 @@ def monitor_upload(
                 cleansing_config=cleansing_snapshot,
                 join_plan=join_plan_snapshot,
                 source_files_meta=source_files_meta,
+                inference_sql=inference_sql_snapshot,
             )
         else:
             mapped = map_for_monitoring(raw_df, mapping, cleansing_config=cleansing_snapshot)
@@ -1127,6 +1187,7 @@ def monitor_upload(
             cleansing_config=cleansing_snapshot,
             join_plan=join_plan_snapshot,
             source_files_meta=source_files_meta,
+            inference_sql=inference_sql_snapshot,
         )
         effective_raw = mapped.cleaned_raw
         if effective_raw is None:

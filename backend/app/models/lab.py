@@ -48,6 +48,8 @@ class LabDataset(Base):
     cleansing_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     source_files_meta: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     join_plan: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    join_sql: Mapped[str | None] = mapped_column(Text, nullable=True)
+    inference_sql: Mapped[str | None] = mapped_column(Text, nullable=True)
     context_type: Mapped[str] = mapped_column(String, nullable=False, default="FRAUD", server_default="FRAUD")
     status: Mapped[str] = mapped_column(String, nullable=False, default=LAB_DATASET_UPLOADED)
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)

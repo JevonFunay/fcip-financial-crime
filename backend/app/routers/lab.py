@@ -101,6 +101,8 @@ def _dataset_out(db: Session, dataset: LabDataset) -> LabDatasetOut:
         cleansing_config=dataset.cleansing_config,
         source_files_meta=dataset.source_files_meta,
         join_plan=dataset.join_plan,
+        join_sql=dataset.join_sql,
+        inference_sql=dataset.inference_sql,
         has_eda=dataset.eda_report is not None,
         feature_recommendations=feature_recommendations,
         uploaded_by_email=email,

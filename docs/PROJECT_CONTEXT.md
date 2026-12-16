@@ -2892,3 +2892,24 @@ generator and shared `Tiny`/`Small` datasets untouched. Reversible heuristic cho
   using `LAB_LLM_*` (or falling back to `NARRATIVE_LLM_*`), strips any hallucinated
   column/table names, and falls back deterministically to Indonesian/English banking
   heuristics if unconfigured, unreachable, or returning malformed JSON.
+
+
+**ML Lab Phase 5 follow-up: In-Memory SQL Engine (`UNION ALL` + `JOIN`) & SQL Query Builder (AS-41, 16 December 2026).**
+Implements mentor Ka Gio's clarification via `0020_lab_join_sql` (`join_sql` and
+`inference_sql` columns on `lab_dataset`) and `duckdb==1.1.3` (with automatic Python
+built-in `sqlite3` read-only fallback). Reversible heuristic choices (flagged as
+engineering defaults, not numbers from FRD/TRD):
+- `UNION ALL` event-table grouping triggers when two non-label tables both contain
+  date + amount columns, have column-schema Jaccard similarity `>= 0.45`, and have
+  transaction-ID key overlap `< 0.20` (disjoint event streams such as
+  `mutasi_transaksi` + `mutasi_transfer`).
+- Read-only SQL enforcement combines static AST/keyword validation (`SELECT`/`WITH`
+  only, single statement, DDL/DML/file-read blocklist, 32 KB cap) with engine-level
+  sandboxing (`SET enable_external_access = false` in DuckDB; `set_authorizer`
+  allowing only `SELECT`/`READ`/`FUNCTION` in SQLite).
+- Row-explosion deduplication is expressed transparently inside generated ANSI SQL
+  using `ROW_NUMBER() OVER (PARTITION BY ...)` CTEs (`__fcip_rn = 1`), compatible
+  with both DuckDB and SQLite.
+- Custom edited SQL auto-adapts `inference_sql` by stripping label-table `JOIN`
+  clauses and label-alias projections (while also letting analysts inspect or edit
+  `inference_sql` directly in the UI before training locks it).

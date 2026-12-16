@@ -343,7 +343,7 @@ function DatasetStep({
           <span className="section-kicker">LANGKAH 1</span>
           <h2 id="lab-step-1">Mulai dari contoh yang sudah ditinjau</h2>
           <p>
-            Unggah <strong>1 file CSV/Parquet</strong> atau <strong>beberapa tabel mentah sekaligus</strong> (mis. transaksi + master nasabah + label fraud). Sistem otomatis menjahit tabel sebelum pemetaan kolom dan EDA.
+            Unggah <strong>1 file CSV/Parquet</strong> atau <strong>beberapa tabel mentah sekaligus</strong> (mis. mutasi transaksi + mutasi transfer + master rekening + kasus fraud). Sistem otomatis membuat query SQL (<code>UNION ALL</code> &amp; <code>LEFT JOIN</code>) yang dapat diedit sebelum masuk ke Mapping &amp; EDA.
           </p>
         </div>
         <span className="badge badge-blue">1 atau multi-tabel · {maxMb} MB/file</span>
@@ -515,6 +515,9 @@ function MultiTableJoinPanel({
   const editable = canWrite && !locked;
 
   const [baseTable, setBaseTable] = useState(() => plan?.base_table ?? sources[0]?.table_name ?? "");
+  const [unionTables, setUnionTables] = useState<string[]>(() =>
+    plan?.union_tables?.length ? plan.union_tables : [plan?.base_table ?? sources[0]?.table_name ?? ""].filter(Boolean),
+  );
   const [steps, setSteps] = useState<LabJoinStepIn[]>(() =>
     (plan?.steps ?? []).map((s) => ({
       left_table: s.left_table,
@@ -526,11 +529,18 @@ function MultiTableJoinPanel({
       reason: s.reason ?? null,
     })),
   );
-  const [planSource, setPlanSource] = useState<"manual" | "heuristic" | "llm">("manual");
+  const [sqlTab, setSqlTab] = useState<"training" | "inference">("training");
+  const [joinSqlText, setJoinSqlText] = useState(() => dataset.join_sql ?? plan?.join_sql ?? "");
+  const [inferenceSqlText, setInferenceSqlText] = useState(() => dataset.inference_sql ?? plan?.inference_sql ?? "");
+  const [infSqlEdited, setInfSqlEdited] = useState(false);
+  const [planSource, setPlanSource] = useState<"manual" | "manual_sql" | "heuristic" | "llm">("manual");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setBaseTable(plan?.base_table ?? sources[0]?.table_name ?? "");
+    setUnionTables(
+      plan?.union_tables?.length ? plan.union_tables : [plan?.base_table ?? sources[0]?.table_name ?? ""].filter(Boolean),
+    );
     setSteps(
       (plan?.steps ?? []).map((s) => ({
         left_table: s.left_table,
@@ -542,21 +552,60 @@ function MultiTableJoinPanel({
         reason: s.reason ?? null,
       })),
     );
+    setJoinSqlText(dataset.join_sql ?? plan?.join_sql ?? "");
+    setInferenceSqlText(dataset.inference_sql ?? plan?.inference_sql ?? "");
+    setInfSqlEdited(false);
     setPlanSource("manual");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataset.id, plan?.revision]);
+  }, [dataset.id, plan?.revision, dataset.join_sql, dataset.inference_sql]);
 
   const colsByTable = useMemo(() => {
     const out: Record<string, string[]> = {};
     for (const s of sources) out[s.table_name] = s.columns;
+    if (unionTables.length > 1) {
+      const merged: string[] = [];
+      for (const ut of unionTables) {
+        for (const c of out[ut] ?? []) {
+          if (!merged.includes(c)) merged.push(c);
+        }
+      }
+      out["combined_events"] = merged;
+    }
     return out;
-  }, [sources]);
+  }, [sources, unionTables]);
 
-  const applyJoin = useMutation({
-    mutationFn: () => applyLabJoinPlan(dataset.id, { base_table: baseTable, steps, source: planSource }),
+  const runSqlMutation = useMutation({
+    mutationFn: () =>
+      applyLabJoinPlan(dataset.id, {
+        base_table: baseTable,
+        union_tables: unionTables,
+        steps,
+        custom_sql: joinSqlText,
+        inference_sql: infSqlEdited && inferenceSqlText.trim() ? inferenceSqlText : null,
+        source: planSource === "llm" ? "llm" : "manual_sql",
+      }),
     onSuccess: (resp) => {
       setStatusMsg(
-        `Penggabungan berhasil diperbarui (${resp.join_report.tables_joined.join(" + ")}): ` +
+        `Query SQL berhasil dijalankan (${(resp.join_report.sql_engine ?? "sql").toUpperCase()}): ` +
+        `${num(resp.join_report.result_rows)} baris × ${resp.join_report.result_columns} kolom.`,
+      );
+      queryClient.setQueryData(["lab-dataset", resp.dataset.id], resp.dataset);
+      void queryClient.invalidateQueries({ queryKey: ["lab-datasets"] });
+      void queryClient.invalidateQueries({ queryKey: ["lab-eda", resp.dataset.id] });
+    },
+  });
+
+  const applyVisualJoin = useMutation({
+    mutationFn: () =>
+      applyLabJoinPlan(dataset.id, {
+        base_table: baseTable,
+        union_tables: unionTables,
+        steps,
+        source: planSource === "llm" ? "llm" : "manual",
+      }),
+    onSuccess: (resp) => {
+      setStatusMsg(
+        `Rencana visual & SQL berhasil diperbarui (${(resp.join_report.sql_engine ?? "sql").toUpperCase()}): ` +
         `${num(resp.join_report.result_rows)} baris × ${resp.join_report.result_columns} kolom.`,
       );
       queryClient.setQueryData(["lab-dataset", resp.dataset.id], resp.dataset);
@@ -571,6 +620,9 @@ function MultiTableJoinPanel({
       onLlmSuggestion(resp);
       if (resp.join_plan) {
         setBaseTable(resp.join_plan.base_table);
+        setUnionTables(
+          resp.join_plan.union_tables?.length ? resp.join_plan.union_tables : [resp.join_plan.base_table],
+        );
         setSteps(
           resp.join_plan.steps.map((s) => ({
             left_table: s.left_table,
@@ -582,21 +634,28 @@ function MultiTableJoinPanel({
             reason: s.reason ?? null,
           })),
         );
-        setPlanSource(resp.source === "llm" ? "llm" : "heuristic");
-        setStatusMsg(
-          `Rencana join & saran pemetaan dari ${resp.source === "llm" ? `AI (${resp.model_id})` : "Heuristik Deterministik"} dimuat ke form. Klik "Terapkan rencana join" jika ingin menjahit ulang.`,
-        );
       }
+      if (resp.join_sql) setJoinSqlText(resp.join_sql);
+      if (resp.inference_sql) {
+        setInferenceSqlText(resp.inference_sql);
+        setInfSqlEdited(false);
+      }
+      setPlanSource(resp.source === "llm" ? "llm" : "heuristic");
+      setStatusMsg(
+        `SQL & saran pemetaan dari ${resp.source === "llm" ? `AI (${resp.model_id})` : "Heuristik Deterministik"} dimuat. Klik "Jalankan Query" untuk menerapkan.`,
+      );
     },
   });
 
   if (sources.length < 2) return null;
 
-  const usedRightTables = new Set([baseTable, ...steps.map((s) => s.right_table)]);
-  const unjoinedCandidates = sources.filter((s) => !usedRightTables.has(s.table_name));
+  const busy = runSqlMutation.isPending || applyVisualJoin.isPending || askLlm.isPending;
+  const usedTables = new Set([...unionTables, ...steps.map((s) => s.right_table)]);
+  const unjoinedCandidates = sources.filter((s) => !usedTables.has(s.table_name));
+  const engineLabel = (plan?.sql_engine ?? "duckdb").toLowerCase() === "sqlite3" ? "SQLite In-Memory" : "DuckDB In-Memory";
 
   function availableLeftTablesFor(stepIdx: number): string[] {
-    const seen = [baseTable];
+    const seen = unionTables.length > 1 ? ["combined_events"] : [baseTable];
     for (let i = 0; i < stepIdx; i++) {
       if (steps[i]?.right_table && !seen.includes(steps[i].right_table)) {
         seen.push(steps[i].right_table);
@@ -607,12 +666,13 @@ function MultiTableJoinPanel({
 
   function addStepForTable(tableName: string) {
     const meta = sources.find((s) => s.table_name === tableName);
-    const leftCols = colsByTable[baseTable] ?? [];
+    const defaultLeft = unionTables.length > 1 ? "combined_events" : baseTable;
+    const leftCols = colsByTable[defaultLeft] ?? [];
     const rightCols = meta?.columns ?? [];
     setSteps((prev) => [
       ...prev,
       {
-        left_table: baseTable,
+        left_table: defaultLeft,
         right_table: tableName,
         left_key: leftCols[0] ?? "",
         right_key: rightCols[0] ?? "",
@@ -623,37 +683,62 @@ function MultiTableJoinPanel({
     setPlanSource("manual");
   }
 
+  function toggleUnionTable(tname: string) {
+    if (tname === baseTable) return;
+    setUnionTables((prev) => {
+      const exists = prev.includes(tname);
+      const next = exists ? prev.filter((x) => x !== tname) : [...prev, tname];
+      if (!exists) {
+        setSteps((curr) => curr.filter((s) => s.right_table !== tname));
+      }
+      return next;
+    });
+    setPlanSource("manual");
+  }
+
   return (
     <section className="card lab-section" id="lab-step-join" aria-labelledby="lab-join-title">
       <div className="section-head">
         <div>
-          <span className="section-kicker">LANGKAH 1B · MULTI-TABLE AUTO-JOIN</span>
-          <h2 id="lab-join-title">Rencana Penggabungan Tabel ({sources.length} file mentah)</h2>
+          <span className="section-kicker">LANGKAH 1B · SQL QUERY BUILDER &amp; AUTO-JOIN</span>
+          <h2 id="lab-join-title">Penggabungan Multi-Tabel ({sources.length} file mentah)</h2>
           <p>
-            Tabel mentah dijahit otomatis menjadi 1 tabel terstruktur (<strong>{num(dataset.row_count)} baris × {dataset.columns.length} kolom</strong>) sebelum pemetaan kolom &amp; EDA. Tabel berstatus <em>Label</em> akan dilewati otomatis saat Monitoring.
+            Tabel mentah digabungkan memakai mesin SQL in-memory (mendukung <code>UNION ALL</code> &amp; <code>LEFT JOIN</code>) menjadi{" "}
+            <strong>{num(dataset.row_count)} baris × {dataset.columns.length} kolom</strong>. Query baca-saja (<code>SELECT</code> only) dapat dilihat dan diedit langsung sebelum masuk ke Mapping &amp; EDA.
           </p>
         </div>
-        <span className="badge badge-blue">
-          {plan?.source === "llm" ? "Saran AI (LLM)" : plan?.source === "manual" ? "Manual" : "Auto-Join Heuristik"}
-        </span>
+        <div className="lab-sql-badges">
+          <span className="badge badge-blue">{engineLabel}</span>
+          <span className="badge badge-green">READ-ONLY (SELECT)</span>
+          <span className="badge">
+            {plan?.source === "llm" ? "Saran AI (LLM)" : plan?.source === "manual_sql" ? "Edit Manual SQL" : "Auto-Generate"}
+          </span>
+        </div>
       </div>
 
       {locked && (
         <p className="notice lab-note">
-          Rencana penggabungan tabel sudah dikunci setelah pelatihan dimulai agar konsisten dengan model dan monitoring.
+          Query SQL dan rencana penggabungan sudah dikunci setelah pelatihan dimulai agar konsisten dengan model dan monitoring.
         </p>
       )}
 
       <div className="lab-source-tables">
         {sources.map((src) => {
+          const inUnion = unionTables.includes(src.table_name);
           const isBase = src.table_name === baseTable;
           const isLabel = steps.some((s) => s.right_table === src.table_name && s.is_label_table);
           return (
-            <div key={src.table_name} className={`lab-source-card ${isBase ? "is-base" : ""}`}>
+            <div key={src.table_name} className={`lab-source-card ${inUnion ? "is-base" : ""}`}>
               <div className="lab-source-head">
                 <strong className="mono">{src.table_name}</strong>
-                <span className={`badge ${isBase ? "badge-blue" : isLabel ? "badge-amber" : ""}`}>
-                  {isBase ? "Tabel Utama" : isLabel ? "Tabel Label" : ROLE_LABELS[src.role_guess] ?? "Referensi"}
+                <span className={`badge ${inUnion ? "badge-blue" : isLabel ? "badge-amber" : ""}`}>
+                  {unionTables.length > 1 && inUnion
+                    ? "UNION ALL · Event"
+                    : isBase
+                      ? "Tabel Utama"
+                      : isLabel
+                        ? "Tabel Label"
+                        : ROLE_LABELS[src.role_guess] ?? "Referensi"}
                 </span>
               </div>
               <small className="muted">
@@ -680,229 +765,360 @@ function MultiTableJoinPanel({
         </div>
       )}
 
-      <div className="lab-join-editor">
-        <div className="lab-join-toolbar">
-          <label className="lab-join-base-pick">
-            <span>Tabel utama (base table)</span>
-            <select
-              value={baseTable}
-              disabled={!editable || applyJoin.isPending}
-              onChange={(event) => {
-                const nextBase = event.target.value;
-                setBaseTable(nextBase);
-                setSteps((prev) => prev.filter((s) => s.right_table !== nextBase));
-                setPlanSource("manual");
-              }}
+      {/* SQL Query Builder & Live Result Preview */}
+      <div className="lab-sql-box">
+        <div className="lab-sql-head">
+          <div className="lab-sql-tabs" role="tablist" aria-label="Pilih query SQL">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sqlTab === "training"}
+              className={sqlTab === "training" ? "" : "button-secondary"}
+              onClick={() => setSqlTab("training")}
             >
-              {sources.map((s) => (
-                <option key={s.table_name} value={s.table_name}>
-                  {s.table_name} ({num(s.row_count)} baris)
-                </option>
-              ))}
-            </select>
-          </label>
+              Query Training (<code>join_sql</code>)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sqlTab === "inference"}
+              className={sqlTab === "inference" ? "" : "button-secondary"}
+              onClick={() => setSqlTab("inference")}
+            >
+              Query Monitoring / Inference (<code>tanpa tabel label</code>)
+            </button>
+          </div>
           {editable && (
             <div className="lab-join-actions">
               <button
                 type="button"
                 className="button-secondary"
-                disabled={askLlm.isPending || applyJoin.isPending}
+                disabled={busy}
                 onClick={() => askLlm.mutate()}
               >
                 <Icon name="layers" size={15} />
-                {askLlm.isPending ? "Meminta saran AI..." : "Bantu Jahit & Petakan dengan AI (LLM)"}
+                {askLlm.isPending ? "Meminta saran AI..." : "Bantu Buat SQL & Petakan (AI / LLM)"}
               </button>
               <button
                 type="button"
-                disabled={applyJoin.isPending}
-                onClick={() => applyJoin.mutate()}
+                className="button-secondary"
+                disabled={busy}
+                onClick={() => applyVisualJoin.mutate()}
               >
-                <Icon name="check" size={15} />
-                {applyJoin.isPending ? "Menggabungkan ulang..." : "Terapkan rencana join"}
+                Reset ke Auto-Join
+              </button>
+              <button
+                type="button"
+                disabled={busy || !joinSqlText.trim()}
+                onClick={() => runSqlMutation.mutate()}
+              >
+                <Icon name="activity" size={15} />
+                {runSqlMutation.isPending ? "Menjalankan Query..." : "Jalankan Query"}
               </button>
             </div>
           )}
         </div>
 
-        <div className="table-scroll">
-          <table className="table lab-join-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Tabel Kiri</th>
-                <th>Key Kiri</th>
-                <th>Tipe</th>
-                <th>Tabel Kanan</th>
-                <th>Key Kanan</th>
-                <th>Tabel Label</th>
-                <th>Hasil / Validasi</th>
-                {editable && <th>Aksi</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {steps.length === 0 ? (
-                <tr>
-                  <td colSpan={editable ? 9 : 8} className="muted">
-                    Belum ada langkah penggabungan. Tambahkan tabel pendukung di bawah.
-                  </td>
-                </tr>
-              ) : (
-                steps.map((st, idx) => {
-                  const leftChoices = availableLeftTablesFor(idx);
-                  const leftCols = colsByTable[st.left_table] ?? [];
-                  const rightCols = colsByTable[st.right_table] ?? [];
-                  const executed = plan?.steps?.[idx];
-                  return (
-                    <tr key={`${st.right_table}-${idx}`}>
-                      <td className="mono">{idx + 1}</td>
-                      <td>
-                        <select
-                          aria-label={`Tabel kiri langkah ${idx + 1}`}
-                          value={st.left_table}
-                          disabled={!editable}
-                          onChange={(e) => {
-                            const lt = e.target.value;
-                            const nextCols = colsByTable[lt] ?? [];
-                            setSteps((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, left_table: lt, left_key: nextCols[0] ?? item.left_key } : item,
-                              ),
-                            );
-                            setPlanSource("manual");
-                          }}
-                        >
-                          {leftChoices.map((t) => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          aria-label={`Key kiri langkah ${idx + 1}`}
-                          value={st.left_key}
-                          disabled={!editable}
-                          onChange={(e) => {
-                            const lk = e.target.value;
-                            setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, left_key: lk } : item)));
-                            setPlanSource("manual");
-                          }}
-                        >
-                          {leftCols.map((c) => (
-                            <option key={c} value={c}>{c}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          aria-label={`Tipe join langkah ${idx + 1}`}
-                          value={st.join_type}
-                          disabled={!editable}
-                          onChange={(e) => {
-                            const jt = e.target.value as "left" | "inner";
-                            setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, join_type: jt } : item)));
-                            setPlanSource("manual");
-                          }}
-                        >
-                          <option value="left">LEFT</option>
-                          <option value="inner">INNER</option>
-                        </select>
-                      </td>
-                      <td className="mono"><strong>{st.right_table}</strong></td>
-                      <td>
-                        <select
-                          aria-label={`Key kanan langkah ${idx + 1}`}
-                          value={st.right_key}
-                          disabled={!editable}
-                          onChange={(e) => {
-                            const rk = e.target.value;
-                            setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, right_key: rk } : item)));
-                            setPlanSource("manual");
-                          }}
-                        >
-                          {rightCols.map((c) => (
-                            <option key={c} value={c}>{c}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <label className="inline lab-join-label-check">
-                          <input
-                            type="checkbox"
-                            checked={st.is_label_table}
-                            disabled={!editable}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setSteps((prev) =>
-                                prev.map((item, i) => (i === idx ? { ...item, is_label_table: checked } : item)),
-                              );
-                              setPlanSource("manual");
-                            }}
-                          />
-                          <span className="small">Skip saat monitoring</span>
-                        </label>
-                      </td>
-                      <td className="lab-join-meta-cell">
-                        {executed && executed.right_table === st.right_table ? (
-                          <div className="small">
-                            <span className="mono">
-                              {num(executed.rows_before)} → <strong>{num(executed.rows_after)}</strong> baris
-                            </span>
-                            {executed.match_rate != null && (
-                              <span className="muted"> · match {pct(executed.match_rate, 0)}</span>
-                            )}
-                            {executed.estimated_cardinality && (
-                              <span className={`badge ${executed.explosion_prevented ? "badge-amber" : ""}`}>
-                                {executed.estimated_cardinality.replace("_", "-")}
-                              </span>
-                            )}
-                            {executed.warning && <div className="small warn">{executed.warning}</div>}
-                          </div>
-                        ) : (
-                          <span className="small muted">Belum diterapkan</span>
-                        )}
-                      </td>
-                      {editable && (
-                        <td>
-                          <button
-                            type="button"
-                            className="button-secondary lab-step-remove"
-                            onClick={() => {
-                              setSteps((prev) => prev.filter((_, i) => i !== idx));
-                              setPlanSource("manual");
-                            }}
-                          >
-                            Hapus
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {editable && unjoinedCandidates.length > 0 && (
-          <div className="lab-unjoined-bar">
-            <span className="small muted">Tabel belum digabungkan:</span>
-            {unjoinedCandidates.map((u) => (
-              <button
-                key={u.table_name}
-                type="button"
-                className="button-secondary"
-                onClick={() => addStepForTable(u.table_name)}
-              >
-                + Gabungkan {u.table_name}
-              </button>
-            ))}
-          </div>
+        {sqlTab === "training" ? (
+          <label className="lab-sql-label">
+            <span className="small muted">
+              Query SQL hasil generate otomatis (hanya <code>SELECT</code> / <code>WITH</code>; perintah DDL/DML seperti <code>DROP</code>/<code>DELETE</code>/<code>UPDATE</code> diblokir otomatis):
+            </span>
+            <textarea
+              className="lab-sql-editor mono"
+              rows={10}
+              spellCheck={false}
+              disabled={!editable || busy}
+              value={joinSqlText}
+              onChange={(event) => {
+                setJoinSqlText(event.target.value);
+                setPlanSource("manual_sql");
+              }}
+              aria-label="Editor SQL Penggabungan Tabel (join_sql)"
+            />
+          </label>
+        ) : (
+          <label className="lab-sql-label">
+            <span className="small muted">
+              Query <code>inference_sql</code> otomatis membuang JOIN ke tabel label fraud agar Monitoring multi-file berjalan identik tanpa kolom label (dapat disesuaikan bila perlu):
+            </span>
+            <textarea
+              className="lab-sql-editor mono"
+              rows={9}
+              spellCheck={false}
+              disabled={!editable || busy}
+              value={inferenceSqlText}
+              onChange={(event) => {
+                setInferenceSqlText(event.target.value);
+                setInfSqlEdited(true);
+                setPlanSource("manual_sql");
+              }}
+              aria-label="Editor SQL Monitoring (inference_sql)"
+            />
+          </label>
         )}
 
         {statusMsg && <p className="lab-saved small" role="status">{statusMsg}</p>}
-        {applyJoin.error && <p className="error" role="alert">{errorMessage(applyJoin.error)}</p>}
-        {askLlm.error && <p className="error" role="alert">{errorMessage(askLlm.error)}</p>}
+        {(runSqlMutation.error || applyVisualJoin.error || askLlm.error) && (
+          <p className="error" role="alert">
+            {errorMessage(runSqlMutation.error ?? applyVisualJoin.error ?? askLlm.error)}
+          </p>
+        )}
+
+        <div className="lab-sql-preview">
+          <div className="lab-sql-preview-head">
+            <strong>Preview Tabel Hasil Gabungan</strong>
+            <span className="small muted">
+              Menampilkan {Math.min(8, dataset.preview.length)} dari {num(dataset.row_count)} baris · {dataset.columns.length} kolom
+            </span>
+          </div>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>{dataset.columns.map((c) => <th key={c} className="mono">{c}</th>)}</tr>
+              </thead>
+              <tbody>
+                {dataset.preview.slice(0, 8).map((row, i) => (
+                  <tr key={i}>{dataset.columns.map((c) => <td key={c} className="mono">{row[c]}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
+
+      {/* Collapsible visual builder for UNION ALL + JOIN steps */}
+      <details className="lab-preview lab-visual-join-details">
+        <summary>Atur langkah UNION ALL &amp; JOIN secara visual ({unionTables.length} event · {steps.length} join)</summary>
+        <div className="lab-join-editor">
+          <div className="lab-join-toolbar">
+            <label className="lab-join-base-pick">
+              <span>Tabel utama (base table)</span>
+              <select
+                value={baseTable}
+                disabled={!editable || busy}
+                onChange={(event) => {
+                  const nextBase = event.target.value;
+                  setBaseTable(nextBase);
+                  setUnionTables((prev) => [nextBase, ...prev.filter((t) => t !== nextBase)]);
+                  setSteps((prev) => prev.filter((s) => s.right_table !== nextBase));
+                  setPlanSource("manual");
+                }}
+              >
+                {sources.map((s) => (
+                  <option key={s.table_name} value={s.table_name}>
+                    {s.table_name} ({num(s.row_count)} baris)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="lab-union-picks">
+              <span className="small muted">Gabung vertikal (<code>UNION ALL</code>) bersama tabel utama:</span>
+              <div className="lab-union-checks">
+                {sources
+                  .filter((s) => s.table_name !== baseTable)
+                  .map((s) => (
+                    <label key={s.table_name} className="inline">
+                      <input
+                        type="checkbox"
+                        checked={unionTables.includes(s.table_name)}
+                        disabled={!editable || busy}
+                        onChange={() => toggleUnionTable(s.table_name)}
+                      />
+                      <span className="mono small">{s.table_name}</span>
+                    </label>
+                  ))}
+              </div>
+            </div>
+            {editable && (
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={busy}
+                onClick={() => applyVisualJoin.mutate()}
+              >
+                <Icon name="check" size={15} />
+                Terapkan rencana visual &amp; generate SQL
+              </button>
+            )}
+          </div>
+
+          <div className="table-scroll">
+            <table className="table lab-join-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Tabel Kiri</th>
+                  <th>Key Kiri</th>
+                  <th>Tipe</th>
+                  <th>Tabel Kanan</th>
+                  <th>Key Kanan</th>
+                  <th>Tabel Label</th>
+                  <th>Hasil / Validasi</th>
+                  {editable && <th>Aksi</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {steps.length === 0 ? (
+                  <tr>
+                    <td colSpan={editable ? 9 : 8} className="muted">
+                      Tidak ada langkah JOIN tambahan (hanya tabel utama / UNION ALL).
+                    </td>
+                  </tr>
+                ) : (
+                  steps.map((st, idx) => {
+                    const leftChoices = availableLeftTablesFor(idx);
+                    const leftCols = colsByTable[st.left_table] ?? colsByTable[leftChoices[0]] ?? [];
+                    const rightCols = colsByTable[st.right_table] ?? [];
+                    const executed = plan?.steps?.[idx];
+                    return (
+                      <tr key={`${st.right_table}-${idx}`}>
+                        <td className="mono">{idx + 1}</td>
+                        <td>
+                          <select
+                            aria-label={`Tabel kiri langkah ${idx + 1}`}
+                            value={leftChoices.includes(st.left_table) ? st.left_table : leftChoices[0]}
+                            disabled={!editable}
+                            onChange={(e) => {
+                              const lt = e.target.value;
+                              const nextCols = colsByTable[lt] ?? [];
+                              setSteps((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, left_table: lt, left_key: nextCols[0] ?? item.left_key } : item,
+                                ),
+                              );
+                              setPlanSource("manual");
+                            }}
+                          >
+                            {leftChoices.map((t) => (
+                              <option key={t} value={t}>{t}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            aria-label={`Key kiri langkah ${idx + 1}`}
+                            value={st.left_key}
+                            disabled={!editable}
+                            onChange={(e) => {
+                              const lk = e.target.value;
+                              setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, left_key: lk } : item)));
+                              setPlanSource("manual");
+                            }}
+                          >
+                            {leftCols.map((c) => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            aria-label={`Tipe join langkah ${idx + 1}`}
+                            value={st.join_type}
+                            disabled={!editable}
+                            onChange={(e) => {
+                              const jt = e.target.value as "left" | "inner";
+                              setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, join_type: jt } : item)));
+                              setPlanSource("manual");
+                            }}
+                          >
+                            <option value="left">LEFT</option>
+                            <option value="inner">INNER</option>
+                          </select>
+                        </td>
+                        <td className="mono"><strong>{st.right_table}</strong></td>
+                        <td>
+                          <select
+                            aria-label={`Key kanan langkah ${idx + 1}`}
+                            value={st.right_key}
+                            disabled={!editable}
+                            onChange={(e) => {
+                              const rk = e.target.value;
+                              setSteps((prev) => prev.map((item, i) => (i === idx ? { ...item, right_key: rk } : item)));
+                              setPlanSource("manual");
+                            }}
+                          >
+                            {rightCols.map((c) => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <label className="inline lab-join-label-check">
+                            <input
+                              type="checkbox"
+                              checked={st.is_label_table}
+                              disabled={!editable}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setSteps((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, is_label_table: checked } : item)),
+                                );
+                                setPlanSource("manual");
+                              }}
+                            />
+                            <span className="small">Skip monitoring</span>
+                          </label>
+                        </td>
+                        <td className="lab-join-meta-cell">
+                          {executed && executed.right_table === st.right_table ? (
+                            <div className="small">
+                              <span className="mono">
+                                {num(executed.rows_before)} → <strong>{num(executed.rows_after)}</strong> baris
+                              </span>
+                              {executed.match_rate != null && (
+                                <span className="muted"> · match {pct(executed.match_rate, 0)}</span>
+                              )}
+                              {executed.estimated_cardinality && (
+                                <span className={`badge ${executed.explosion_prevented ? "badge-amber" : ""}`}>
+                                  {executed.estimated_cardinality.replace("_", "-")}
+                                </span>
+                              )}
+                              {executed.warning && <div className="small warn">{executed.warning}</div>}
+                            </div>
+                          ) : (
+                            <span className="small muted">Belum diterapkan</span>
+                          )}
+                        </td>
+                        {editable && (
+                          <td>
+                            <button
+                              type="button"
+                              className="button-secondary lab-step-remove"
+                              onClick={() => {
+                                setSteps((prev) => prev.filter((_, i) => i !== idx));
+                                setPlanSource("manual");
+                              }}
+                            >
+                              Hapus
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {editable && unjoinedCandidates.length > 0 && (
+            <div className="lab-unjoined-bar">
+              <span className="small muted">Tabel belum digabungkan:</span>
+              {unjoinedCandidates.map((u) => (
+                <button
+                  key={u.table_name}
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => addStepForTable(u.table_name)}
+                >
+                  + Gabungkan {u.table_name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
     </section>
   );
 }

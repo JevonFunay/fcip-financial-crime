@@ -724,49 +724,72 @@ def map_for_monitoring(
     *,
     join_plan: dict | None = None,
     source_files_meta: list[dict] | None = None,
+    inference_sql: str | None = None,
 ) -> MonitoringData:
     """New file(s) in a training dataset's layout, mapped for monitoring.
 
     Supports both a single DataFrame (backward-compatible) and a dict of raw
-    multi-table DataFrames. When `join_plan` is present and multiple tables are
-    supplied, label tables (`is_label_table=True`) are skipped automatically and
-    feature tables are joined identically to training before cleansing & mapping.
+    multi-table DataFrames. When `inference_sql` or a multi-table `join_plan`
+    is present, label tables (`is_label_table=True`) are skipped automatically
+    and feature tables (UNION ALL + JOINs) are merged via the in-memory SQL
+    engine before cleansing & mapping.
     """
     join_report: dict | None = None
+    has_multitable_plan = bool(
+        (join_plan and (join_plan.get("steps") or len(join_plan.get("union_tables") or []) > 1 or join_plan.get("custom_sql_mode")))
+        or inference_sql
+    )
+    eff_inf_sql = inference_sql or (join_plan.get("inference_sql") if isinstance(join_plan, dict) else None)
+
     if isinstance(raw, dict):
-        if len(raw) == 1 and not (join_plan and join_plan.get("steps")):
+        if len(raw) == 1 and not has_multitable_plan:
             raw_df = next(iter(raw.values()))
-        elif len(raw) == 1 and join_plan and join_plan.get("steps"):
-            # Allow uploading a single already-joined table if it already has all required feature columns.
+        elif len(raw) == 1 and has_multitable_plan:
             only_df = next(iter(raw.values()))
             mapped_cols = {v for v in (mapping.get("fields") or {}).values() if v}
             if mapped_cols.issubset(set(only_df.columns)):
                 raw_df = only_df
                 join_report = {
                     "applied": False,
-                    "note": "File monitoring tunggal sudah memuat semua kolom fitur terpetakan; langkah join dilewati.",
+                    "note": "File monitoring tunggal sudah memuat semua kolom fitur terpetakan; langkah SQL join dilewati.",
                 }
             else:
                 from app.ml.lab.multitable import execute_join_plan
 
                 joined = execute_join_plan(
                     raw,
-                    join_plan,
+                    join_plan or {},
                     for_monitoring=True,
                     mapping=mapping,
                     source_files_meta=source_files_meta,
                 )
                 raw_df = joined.frame
                 join_report = joined.report
-        elif join_plan and join_plan.get("steps"):
-            from app.ml.lab.multitable import execute_join_plan
+        elif has_multitable_plan:
+            from app.ml.lab.multitable import _match_monitoring_tables, execute_join_plan
+
+            plan_dict = join_plan or {}
+            # Execute saved inference_sql directly whenever custom SQL was used OR all expected feature tables were supplied.
+            use_direct_sql = False
+            if eff_inf_sql:
+                if plan_dict.get("custom_sql_mode"):
+                    use_direct_sql = True
+                else:
+                    matched_tbls, _ = _match_monitoring_tables(raw, plan_dict, source_files_meta)
+                    expected_feature = set(plan_dict.get("union_tables") or ([plan_dict["base_table"]] if plan_dict.get("base_table") else []))
+                    for st in plan_dict.get("steps") or []:
+                        if not st.get("is_label_table") and st.get("right_table"):
+                            expected_feature.add(str(st["right_table"]))
+                    if expected_feature and expected_feature.issubset(set(matched_tbls.keys())):
+                        use_direct_sql = True
 
             joined = execute_join_plan(
                 raw,
-                join_plan,
+                plan_dict,
                 for_monitoring=True,
                 mapping=mapping,
                 source_files_meta=source_files_meta,
+                custom_sql=eff_inf_sql if use_direct_sql else None,
             )
             raw_df = joined.frame
             join_report = joined.report
@@ -785,10 +808,11 @@ def map_for_monitoring(
     accepted, quarantine, notes = _normalize(cleaned, fields, date_format, default_currency)
     if join_report and join_report.get("applied"):
         joined_names = ", ".join(join_report.get("tables_joined") or [])
+        engine = join_report.get("sql_engine", "sql")
         skipped_names = [s.get("right_table") for s in (join_report.get("skipped_steps") or []) if s.get("right_table")]
         skip_suffix = f" (tabel label dilewati: {', '.join(skipped_names)})" if skipped_names else ""
         notes.append(
-            f"Multi-tabel monitoring digabungkan otomatis ({joined_names}){skip_suffix}: "
+            f"Multi-tabel monitoring digabungkan via SQL ({engine}: {joined_names}){skip_suffix}: "
             f"{join_report['result_rows']:,} baris × {join_report['result_columns']} kolom."
         )
         for warn in join_report.get("warnings") or []:

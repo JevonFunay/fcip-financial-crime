@@ -5,52 +5,61 @@
 Supersedes any earlier progress figure. Scope definitions and architecture are
 unchanged; see `PROJECT_CONTEXT.md` for current responses and open questions.
 
-## 16 December — ML Lab Phase 5 (Multi-Table Auto-Join + LLM Auto-Suggest for Training & Inference)
+## 16 December — ML Lab Phase 5 (SQL Engine UNION ALL + JOIN, SQL Query Builder, LLM Auto-Suggest & 4-Table Monitoring)
 
 Extends the Model Lab data pipeline to accept raw multi-table uploads alongside
 100% backward-compatible single-file CSV/Parquet uploads, chaining seamlessly into
-Phases 1–4 (`Raw Multi-File Upload -> Auto-Join -> Column Mapping (Auto/LLM +
-manual override) -> Standardize -> EDA & Cleansing -> Training -> Monitoring`).
+Phases 1–4 (`Raw Multi-File Upload -> In-Memory SQL Engine (UNION ALL + JOIN) ->
+Column Mapping (Auto/LLM + manual override) -> Standardize -> EDA & Cleansing ->
+Training -> Monitoring`).
 
-- **Database & Storage (`0019_lab_multitable_join`):** Adds JSONB `source_files_meta`
-  and `join_plan` to `lab_dataset`, persists multi-table raw files under
+- **Database & Storage (`0019_lab_multitable_join` + `0020_lab_join_sql`):** Adds
+  `source_files_meta` (JSONB), `join_plan` (JSONB), `join_sql` (Text), and
+  `inference_sql` (Text) to `lab_dataset`, persists multi-table raw files under
   `backend/storage/lab_datasets/<dataset_id>/` (ignored by Git), and refines
   `guard_lab_dataset_contract()` so multi-table datasets may regenerate their joined
-  CSV only while editing `join_plan` before training starts (single-file datasets
-  and all post-training contracts remain strictly database-immutable).
-- **Multi-Table Auto-Joiner (`backend/app/ml/lab/multitable.py`):** Infers primary
-  transaction table, reference/dimension tables, and label tables; detects join keys
-  using normalized aliases + value overlap + cardinality; executes safe `LEFT`/`INNER`
-  joins with row-explosion protection (auto-deduping right-side duplicate keys when
-  output would exceed 1.5× or `MAX_ROWS` with explicit warnings) and clean column
-  conflict renaming (`{right_table}__{col}`). During monitoring, matches renamed
-  inference files by name/stem/schema similarity and automatically skips
-  `is_label_table=True` steps.
+  CSV only while editing `join_plan`/`join_sql`/`inference_sql` before training
+  starts (single-file datasets and all post-training contracts remain strictly
+  database-immutable).
+- **In-Memory SQL Multi-Table Engine (`backend/app/ml/lab/multitable.py`):** Pins
+  `duckdb==1.1.3` in `backend/requirements.txt` (with automatic built-in Python
+  `sqlite3` read-only fallback). Automatically detects compatible sibling event
+  tables to stack via `UNION ALL` (e.g. `mutasi_transaksi` + `mutasi_transfer` with
+  heterogeneous column alignment), then `LEFT JOIN`s reference/dimension tables
+  (`master_rekening`) and label tables (`kasus_fraud`). Enforces strict read-only
+  SQL (`SELECT`/`WITH` only; blocks DDL/DML, multi-statements, external file reads,
+  plus DuckDB `enable_external_access = false` / SQLite `set_authorizer`). Guards
+  against many-to-many row explosions via `ROW_NUMBER()` CTE deduplication and
+  generates/adapts `inference_sql` automatically without label table joins.
 - **Privacy-Safe LLM Assist (`backend/app/ml/lab/llm_assist.py`):** Reuses the
   OpenAI-compatible client pattern (`LAB_LLM_*`, falling back to `NARRATIVE_LLM_*`),
   sends strictly metadata + at most 5 truncated sample rows (never full CSV),
-  validates all suggested columns/tables against actual schemas, and falls back
-  deterministically to extended Indonesian/English banking heuristics when offline,
-  unconfigured, or returning invalid JSON. Both new modules are registered in
-  `_code_hashes()`.
-- **API, Frontend & Demo Samples:** Extends `POST /lab/datasets` and
-  `POST /lab/datasets/{id}/monitor` to accept `file` or `files: list[UploadFile]`;
-  adds `POST /lab/datasets/{id}/join-plan` and `POST /lab/datasets/{id}/suggest-llm`;
-  updates `DatasetStep`, adds `MultiTableJoinPanel`, adds "Bantu Petakan dengan AI
-  (LLM)" + source badge in `MappingStep`, upgrades `MonitorPanel` for multi-file
-  monitoring without label files, and adds ready-to-demo Indonesian banking CSVs in
+  generates and dry-run validates `join_sql` / `inference_sql` + column mapping,
+  and falls back deterministically to Indonesian/English banking heuristics. Both
+  new modules are registered in `_code_hashes()`.
+- **API, Frontend SQL Query Builder & 4-Table Demo Samples:** Extends
+  `POST /lab/datasets` and `POST /lab/datasets/{id}/monitor` for `file` or `files`;
+  adds `POST /lab/datasets/{id}/join-plan` (supporting both visual steps and edited
+  `custom_sql`/`inference_sql`) and `POST /lab/datasets/{id}/suggest-llm`; adds the
+  interactive **SQL Query Builder / Preview** (`Jalankan Query`, Training vs.
+  Inference SQL tabs, inline 8-row preview, visual UNION ALL/JOIN builder) in
+  `LabPage.tsx` and `inference_sql` preview in `MonitorPanel` (`LabDeploy.tsx`).
+  Ships realistic 4-table demo CSVs (`master_rekening.csv`, `mutasi_transaksi.csv`,
+  `mutasi_transfer.csv`, `kasus_fraud.csv` + 3 label-free inference files) in
   `scripts/sample_raw_multitable/`.
 
-**Decisions I took myself** — AS-40 (heuristic thresholds flagged explicitly as
-non-FRD/TRD): row-explosion guard threshold `1.5×` rows (`+50` floor) auto-deduping
-right-side keys; key-inference overlap minimum `5%` & score `0.30`; monitoring table
-schema-Jaccard match threshold `0.45`; LLM payload hard-capped at `5` rows × `80`
-chars/cell; `LAB_LLM_*` falls back to `NARRATIVE_LLM_*` before offline heuristics.
-**Ringkasan capstone** — Fase 5 melengkapi ML Lab dengan pipeline unggah data mentah
-multi-tabel (Auto-Join otomatis dengan proteksi duplikasi baris + editor manual),
-bantuan pemetaan kolom berbasis AI/LLM yang aman privasi (maks. 5 sampel baris)
-dengan fallback heuristik Bahasa Indonesia/Inggris, serta monitoring multi-file tanpa
-tabel label.
+**Decisions I took myself** — AS-40/AS-41 (heuristic thresholds flagged explicitly
+as non-FRD/TRD): `UNION ALL` sibling detection requires date+amount columns, schema
+Jaccard `>= 0.45`, and transaction-ID overlap `< 0.20`; row-explosion guard threshold
+`1.5×` rows (`+50` floor) deduplicating right keys via `ROW_NUMBER()`; key-inference
+overlap `>= 5%` & score `>= 0.30`; monitoring table matching Jaccard `>= 0.45`;
+LLM payload capped at `5` rows × `80` chars/cell; DuckDB primary with automatic
+built-in `sqlite3` read-only fallback.
+**Ringkasan capstone** — Fase 5 kini menggunakan mesin SQL in-memory (`DuckDB`
+dengan fallback `SQLite`) yang mendukung `UNION ALL` + `LEFT JOIN` secara transparan
+dan baca-saja (`SELECT` only), dilengkapi SQL Query Builder + preview langsung di
+Langkah 1, adaptasi otomatis `inference_sql` tanpa tabel label untuk Monitoring,
+bantuan AI/LLM aman privasi, serta sampel realistis 4 tabel perbankan.
 
 ## 16 December — ML Lab revision (Phases 1–4: 70/15/15 comparison, preprocessing/SMOTE, Fraud vs. AML context, interactive EDA & cleansing)
 

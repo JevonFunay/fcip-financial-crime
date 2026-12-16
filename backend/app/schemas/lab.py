@@ -110,19 +110,27 @@ class JoinStep(JoinStepIn):
 
 class LabJoinPlan(BaseModel):
     base_table: str
+    union_tables: list[str] = Field(default_factory=list)
     steps: list[JoinStep] = Field(default_factory=list)
     unjoined_tables: list[str] = Field(default_factory=list)
     source: str = "heuristic"
     warnings: list[str] = Field(default_factory=list)
     result_rows: int | None = None
     result_columns: int | None = None
+    sql_engine: str | None = None
+    custom_sql_mode: bool = False
+    join_sql: str | None = None
+    inference_sql: str | None = None
     revision: int = 1
 
 
 class LabJoinPlanIn(BaseModel):
-    base_table: str = Field(min_length=1)
-    steps: list[JoinStepIn] = Field(default_factory=list)
-    source: Literal["manual", "heuristic", "llm"] = "manual"
+    base_table: str | None = None
+    union_tables: list[str] | None = None
+    steps: list[JoinStepIn] | None = None
+    custom_sql: str | None = None
+    inference_sql: str | None = None
+    source: Literal["manual", "manual_sql", "heuristic", "llm"] = "manual"
 
 
 class LabMappingIn(BaseModel):
@@ -161,6 +169,8 @@ class LabDatasetOut(BaseModel):
     cleansing_config: dict | None = None
     source_files_meta: list[SourceFileMeta] | None = None
     join_plan: LabJoinPlan | None = None
+    join_sql: str | None = None
+    inference_sql: str | None = None
     has_eda: bool = False
     feature_recommendations: dict = Field(default_factory=dict)
     uploaded_by_email: str | None
@@ -183,6 +193,8 @@ class LabLlmSuggestOut(BaseModel):
     summary: str
     mapping: LabSuggestion
     join_plan: dict | None = None
+    join_sql: str | None = None
+    inference_sql: str | None = None
     field_reasons: dict[str, str] = Field(default_factory=dict)
     sample_rows_sent: int = 0
 

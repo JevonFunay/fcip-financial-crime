@@ -207,19 +207,27 @@ export interface LabJoinStep extends LabJoinStepIn {
 
 export interface LabJoinPlan {
   base_table: string;
+  union_tables?: string[];
   steps: LabJoinStep[];
   unjoined_tables: string[];
   source: string;
   warnings: string[];
   result_rows?: number | null;
   result_columns?: number | null;
+  sql_engine?: string | null;
+  custom_sql_mode?: boolean;
+  join_sql?: string | null;
+  inference_sql?: string | null;
   revision?: number;
 }
 
 export interface LabJoinPlanIn {
-  base_table: string;
-  steps: LabJoinStepIn[];
-  source?: "manual" | "heuristic" | "llm";
+  base_table?: string;
+  union_tables?: string[];
+  steps?: LabJoinStepIn[];
+  custom_sql?: string | null;
+  inference_sql?: string | null;
+  source?: "manual" | "manual_sql" | "heuristic" | "llm";
 }
 
 export interface LabJoinPlanOut {
@@ -227,11 +235,15 @@ export interface LabJoinPlanOut {
   join_report: {
     applied: boolean;
     base_table: string;
+    union_tables?: string[];
     tables_joined: string[];
     skipped_steps: { right_table: string; reason: string }[];
     result_rows: number;
     result_columns: number;
     warnings: string[];
+    sql_engine?: string;
+    join_sql?: string;
+    inference_sql?: string;
   };
 }
 
@@ -243,6 +255,8 @@ export interface LabLlmSuggestOut {
   summary: string;
   mapping: LabSuggestion;
   join_plan: LabJoinPlan | null;
+  join_sql?: string | null;
+  inference_sql?: string | null;
   field_reasons: Record<string, string>;
   sample_rows_sent: number;
 }
@@ -324,6 +338,8 @@ export interface LabDataset {
   cleansing_config?: LabCleansingConfig | null;
   source_files_meta?: LabSourceFileMeta[] | null;
   join_plan?: LabJoinPlan | null;
+  join_sql?: string | null;
+  inference_sql?: string | null;
   has_eda?: boolean;
   feature_recommendations?: Record<string, LabFeatureRecommendation>;
   uploaded_by_email: string | null;

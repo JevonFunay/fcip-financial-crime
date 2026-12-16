@@ -35,7 +35,15 @@ from app.ml.lab.mapping import (
     _sniff_direction,
     suggest as base_suggest,
 )
-from app.ml.lab.multitable import JOIN_TYPES, infer_join_plan
+from app.ml.lab.multitable import (
+    JOIN_TYPES,
+    UNION_CTE_NAME,
+    derive_inference_sql,
+    execute_sql_query,
+    generate_join_sql,
+    infer_join_plan,
+    validate_readonly_sql,
+)
 
 MAX_LLM_SAMPLE_ROWS = 5
 MAX_CELL_CHARS = 80
@@ -368,16 +376,18 @@ def heuristic_suggest_mapping(frame: pd.DataFrame) -> tuple[dict[str, Any], dict
 _SYSTEM_PROMPT = (
     "Anda adalah asisten data engineering untuk sistem deteksi kejahatan keuangan (Fraud & AML). "
     "Tugas Anda: berdasarkan metadata tabel dan maksimal 5 baris sampel (bukan seluruh data), "
-    "usulkan (1) rencana penggabungan tabel (`join_plan`) jika `source_tables` berisi lebih dari 1 tabel, "
-    "dan (2) pemetaan kolom (`mapping`) ke kolom kanonik FCIP. "
+    "usulkan (1) rencana penggabungan tabel (`join_plan`) beserta query SQL baca-saja (`join_sql` & `inference_sql`) "
+    "jika `source_tables` berisi lebih dari 1 tabel (mendukung `UNION ALL` untuk menggabungkan tabel transaksi + transfer, "
+    "lalu `LEFT JOIN` ke tabel rekening/master dan tabel label fraud), dan (2) pemetaan kolom (`mapping`) ke kolom kanonik FCIP. "
     "Aturan ketat: "
     "(a) HANYA gunakan nama tabel dan nama kolom yang PERSIS ada pada input metadata; jangan pernah mengarang kolom. "
-    "(b) Satu kolom sumber tidak boleh dipetakan ke dua field sekaligus, dan kolom label/kategori tidak boleh masuk ke `fields`. "
-    "(c) Untuk `join_plan`, pilih tabel transaksi utama sebagai `base_table`, gunakan `join_type: \"left\"` sebagai default, "
-    "dan tandai `is_label_table: true` untuk tabel yang khusus berisi label fraud/kasus. "
+    "(b) `join_sql` dan `inference_sql` WAJIB berupa query baca-saja (`SELECT` atau `WITH ... SELECT`) standar ANSI SQL "
+    "(kompatibel DuckDB & SQLite), dilarang DDL/DML atau multi-statement; `inference_sql` tidak boleh me-JOIN tabel label fraud. "
+    "(c) Satu kolom sumber tidak boleh dipetakan ke dua field sekaligus, dan kolom label/kategori tidak boleh masuk ke `fields`. "
     "(d) Balas HANYA JSON valid tanpa teks tambahan dengan skema: "
-    "{\"join_plan\": {\"base_table\": str, \"steps\": [{\"left_table\": str, \"right_table\": str, "
+    "{\"join_plan\": {\"base_table\": str, \"union_tables\": [str], \"steps\": [{\"left_table\": str, \"right_table\": str, "
     "\"left_key\": str, \"right_key\": str, \"join_type\": \"left\"|\"inner\", \"is_label_table\": bool, \"reason\": str}]} | null, "
+    "\"join_sql\": str|null, \"inference_sql\": str|null, "
     "\"mapping\": {\"fields\": {canonical_key: source_col}, \"label_column\": str|null, "
     "\"positive_values\": [str], \"negative_values\": [str], \"category_column\": str|null, "
     "\"date_format\": \"iso\"|\"month_first\", \"default_currency\": str|null}, "
@@ -539,18 +549,33 @@ def _validate_llm_join_plan(
     base = str(raw_plan.get("base_table") or "")
     if base not in tables:
         return baseline_plan
+
+    raw_union = raw_plan.get("union_tables")
+    union_tables: list[str] = []
+    if isinstance(raw_union, list):
+        for item in raw_union:
+            t = str(item)
+            if t in tables and t not in union_tables:
+                union_tables.append(t)
+    if base not in union_tables:
+        union_tables = [base, *union_tables]
+
     raw_steps = raw_plan.get("steps")
     if not isinstance(raw_steps, list):
         return baseline_plan
 
-    seen_tables = {base}
-    available_cols = set(str(c) for c in tables[base].columns)
+    seen_tables = set(union_tables)
+    if len(union_tables) > 1:
+        seen_tables.add(UNION_CTE_NAME)
+    available_cols: set[str] = set()
+    for ut in union_tables:
+        available_cols.update(str(c) for c in tables[ut].columns)
     clean_steps: list[dict[str, Any]] = []
 
     for st in raw_steps:
         if not isinstance(st, dict):
             continue
-        lt = str(st.get("left_table") or base)
+        lt = str(st.get("left_table") or (UNION_CTE_NAME if len(union_tables) > 1 else base))
         rt = str(st.get("right_table") or "")
         lk = str(st.get("left_key") or "")
         rk = str(st.get("right_key") or "")
@@ -573,15 +598,58 @@ def _validate_llm_join_plan(
         seen_tables.add(rt)
         available_cols.update(str(c) for c in tables[rt].columns)
 
-    if not clean_steps and baseline_plan and baseline_plan.get("steps"):
+    if not clean_steps and len(union_tables) < 2 and baseline_plan and baseline_plan.get("steps"):
         return baseline_plan
-    return {
+    plan: dict[str, Any] = {
         "base_table": base,
+        "union_tables": union_tables,
         "steps": clean_steps,
         "unjoined_tables": [t for t in tables if t not in seen_tables],
         "source": "llm",
         "warnings": [],
     }
+    plan["join_sql"] = generate_join_sql(tables, plan, exclude_label_tables=False)
+    plan["inference_sql"] = generate_join_sql(tables, plan, exclude_label_tables=True)
+    return plan
+
+
+def _validate_llm_sql(
+    raw_sql: Any,
+    raw_inf_sql: Any,
+    tables: dict[str, pd.DataFrame] | None,
+    validated_plan: dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    if not tables or len(tables) < 2:
+        return None, None
+    fallback_join = (validated_plan or {}).get("join_sql")
+    fallback_inf = (validated_plan or {}).get("inference_sql")
+    label_tables = [
+        str(s["right_table"])
+        for s in ((validated_plan or {}).get("steps") or [])
+        if s.get("is_label_table") and s.get("right_table")
+    ]
+    chosen_join = fallback_join
+    if isinstance(raw_sql, str) and raw_sql.strip():
+        try:
+            safe_sql = validate_readonly_sql(raw_sql)
+            execute_sql_query(tables, safe_sql)
+            chosen_join = safe_sql
+        except Exception:  # noqa: BLE001
+            chosen_join = fallback_join
+
+    chosen_inf = fallback_inf
+    if isinstance(raw_inf_sql, str) and raw_inf_sql.strip():
+        try:
+            safe_inf = validate_readonly_sql(raw_inf_sql)
+            non_label_tables = {k: v for k, v in tables.items() if k not in set(label_tables)}
+            if non_label_tables:
+                execute_sql_query(non_label_tables, safe_inf)
+            chosen_inf = safe_inf
+        except Exception:  # noqa: BLE001
+            chosen_inf = derive_inference_sql(chosen_join, label_tables, fallback_sql=fallback_inf) if chosen_join else fallback_inf
+    elif chosen_join and chosen_join != fallback_join:
+        chosen_inf = derive_inference_sql(chosen_join, label_tables, fallback_sql=fallback_inf)
+    return chosen_join, chosen_inf
 
 
 def suggest_pipeline_with_llm(
@@ -592,26 +660,33 @@ def suggest_pipeline_with_llm(
     current_join_plan: dict[str, Any] | None = None,
     llm_client: LabLlmClient | None = None,
 ) -> dict[str, Any]:
-    """Recommend column mapping (and multi-table join plan when >1 file) via LLM with deterministic fallback."""
+    """Recommend column mapping, multi-table join plan, and read-only SQL via LLM with deterministic fallback."""
     heuristic_mapping, heuristic_reasons = heuristic_suggest_mapping(joined_frame)
     heuristic_join = (
         current_join_plan
-        if current_join_plan and current_join_plan.get("steps")
+        if current_join_plan and (current_join_plan.get("steps") or len(current_join_plan.get("union_tables") or []) > 1)
         else (infer_join_plan(tables) if tables and len(tables) > 1 else None)
     )
+    heuristic_sql = (heuristic_join or {}).get("join_sql")
+    heuristic_inf_sql = (heuristic_join or {}).get("inference_sql")
+    if tables and len(tables) > 1 and heuristic_join and not heuristic_sql:
+        heuristic_sql = generate_join_sql(tables, heuristic_join, exclude_label_tables=False)
+        heuristic_inf_sql = generate_join_sql(tables, heuristic_join, exclude_label_tables=True)
 
     client = llm_client if llm_client is not None else configured_lab_llm()
     if client is None:
         return {
             "source": "heuristic",
             "model_id": None,
-            "fallback_reason": "API key/endpoint LLM belum dikonfigurasi; menggunakan pencocokan heuristik deterministik (ID/EN).",
+            "fallback_reason": "API key/endpoint LLM belum dikonfigurasi; menggunakan pencocokan & generator SQL heuristik deterministik (ID/EN).",
             "summary": (
                 f"Heuristik memetakan {len(heuristic_mapping['fields'])} field transaksi"
                 + (f" dan kolom label '{heuristic_mapping['label_column']}'." if heuristic_mapping["label_column"] else ".")
             ),
             "mapping": heuristic_mapping,
             "join_plan": heuristic_join,
+            "join_sql": heuristic_sql,
+            "inference_sql": heuristic_inf_sql,
             "field_reasons": heuristic_reasons,
             "sample_rows_sent": 0,
         }
@@ -626,6 +701,12 @@ def suggest_pipeline_with_llm(
         raw_out = client.suggest(payload)
         validated_mapping = _validate_llm_mapping(raw_out.get("mapping"), joined_frame, heuristic_mapping)
         validated_join = _validate_llm_join_plan(raw_out.get("join_plan"), tables, heuristic_join)
+        validated_sql, validated_inf_sql = _validate_llm_sql(
+            raw_out.get("join_sql"), raw_out.get("inference_sql"), tables, validated_join
+        )
+        if validated_join is not None and validated_sql:
+            validated_join["join_sql"] = validated_sql
+            validated_join["inference_sql"] = validated_inf_sql
         raw_reasons = raw_out.get("field_reasons")
         merged_reasons = dict(heuristic_reasons)
         if isinstance(raw_reasons, dict):
@@ -633,7 +714,7 @@ def suggest_pipeline_with_llm(
                 if v:
                     merged_reasons[str(k)] = str(v)[:240]
         summary = str(raw_out.get("summary") or "").strip() or (
-            f"AI ({client.model}) menyarankan pemetaan {len(validated_mapping['fields'])} field transaksi dari metadata & {MAX_LLM_SAMPLE_ROWS} baris sampel."
+            f"AI ({client.model}) menyarankan SQL penggabungan & pemetaan {len(validated_mapping['fields'])} field dari metadata + {MAX_LLM_SAMPLE_ROWS} baris sampel."
         )
         return {
             "source": "llm",
@@ -642,6 +723,8 @@ def suggest_pipeline_with_llm(
             "summary": summary,
             "mapping": validated_mapping,
             "join_plan": validated_join,
+            "join_sql": validated_sql,
+            "inference_sql": validated_inf_sql,
             "field_reasons": merged_reasons,
             "sample_rows_sent": len(payload["joined_table"]["sample_rows"]),
         }
@@ -656,6 +739,8 @@ def suggest_pipeline_with_llm(
             ),
             "mapping": heuristic_mapping,
             "join_plan": heuristic_join,
+            "join_sql": heuristic_sql,
+            "inference_sql": heuristic_inf_sql,
             "field_reasons": heuristic_reasons,
             "sample_rows_sent": len(payload["joined_table"]["sample_rows"]),
         }
